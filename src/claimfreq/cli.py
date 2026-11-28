@@ -10,7 +10,8 @@ Exit codes (any nonzero code makes Airflow mark the task failed):
 
 - ``0`` OK.
 - ``1`` unexpected error: any unhandled exception. ``main`` prints the traceback to stderr;
-  Python's own default for a crash is also 1.
+  Python's own default for a crash is also 1; also ``monitor`` when every check that ran
+  passed but the Evidently snapshot could not be pushed (no traceback).
 - ``2`` usage error (argparse's default for bad arguments).
 - ``3`` not implemented yet.
 - ``10`` a check failed (data validation or a monitoring test), kept distinct from a crash.
@@ -38,7 +39,6 @@ EXIT_NOT_IMPLEMENTED = 3
 EXIT_CHECK_FAILED = 10
 
 ROLE_DATA = "Role A (Data)"
-ROLE_MODELING = "Role B (Modeling)"
 ROLE_SERVING = "Role D (Serving and monitoring)"
 
 Handler = Callable[[argparse.Namespace], int]
@@ -52,8 +52,9 @@ MONITOR_SEMANTICS = (
     "with at least monitor.min_predictions predictions; otherwise they are reported as "
     "'skipped (too few predictions)'. Calibration and live deviance run only on the "
     "predictions that have ground truth; with none, they are reported as 'skipped (no ground "
-    "truth yet)'. A skipped check never fails the run: exit 10 if any check that ran failed, "
-    "else 0."
+    "truth yet)'. A skipped check never fails the run: exit 10 if any check that ran failed; "
+    "otherwise exit 1 if the Evidently push failed, else 0. No snapshot is pushed when the "
+    "drift checks are skipped."
 )
 
 
@@ -133,6 +134,154 @@ def _train(args: argparse.Namespace) -> int:
     parent_run_id = train()
     print(f"train: logged candidate set {parent_run_id}")
     return EXIT_OK
+
+
+def _monitor(args: argparse.Namespace) -> int:
+    """Run the five checks on one window of the logs; exit 10 if any check that ran failed.
+
+    Otherwise exit 1 if the Evidently push failed, else 0.
+    """
+    # Imported here so `--help` and the stubs stay fast and need no pandas or Evidently.
+    from claimfreq.contracts import env
+    from claimfreq.contracts.logs import create_all, make_engine
+    from claimfreq.contracts.params import load_params
+    from claimfreq.monitoring import publish, reference
+    from claimfreq.monitoring.checks import run_checks
+    from claimfreq.monitoring.window import Window, load_window
+
+    params = load_params().monitor
+    window = Window(since=args.since, until=args.until, batch_id=args.batch_id)
+    engine = make_engine(env.get(env.MONITORING_DB_URL))
+    try:
+        create_all(engine)
+        data = load_window(engine, window)
+    finally:
+        engine.dispose()
+    if data.is_empty:
+        print(f"monitor: no data in window ({window.describe()})")
+        return EXIT_OK
+
+    # Only now, so an empty hourly window needs no champion.
+    reference_frame, champion_version = reference.load_reference(env.get(env.MLFLOW_TRACKING_URI))
+    print(
+        f"monitor: {window.describe()}: {data.n_requests} requests, "
+        f"{len(data.predictions)} predictions, champion version {champion_version}"
+    )
+    report = run_checks(data, reference_frame, params)
+    for check in report.checks:
+        print(f"monitor: {check.line()}")
+
+    # Publishing must not hide a failed check, so its errors are collected, not raised.
+    publish_errors = []
+    if report.snapshot is None:
+        print("monitor: no Evidently snapshot, because the drift checks were skipped")
+    else:
+        try:
+            publish.push_snapshot(env.get(env.EVIDENTLY_UI_URL), report.snapshot, window)
+            print(f"monitor: pushed the snapshot to project {publish.EVIDENTLY_PROJECT!r}")
+        except Exception as error:
+            publish_errors.append(f"could not push the snapshot: {type(error).__name__}: {error}")
+
+    if report.failed:
+        names = ", ".join(check.name for check in report.failed)
+        print(f"monitor: failed checks: {names}", file=sys.stderr)
+        webhook_url = env.get(env.ALERT_WEBHOOK_URL)
+        if webhook_url:
+            try:
+                publish.send_alert(webhook_url, publish.alert_message(report.failed, window))
+                print("monitor: sent the alert to ALERT_WEBHOOK_URL")
+            except Exception as error:
+                # The URL is a secret, so the message names the variable, never its value.
+                publish_errors.append(f"could not send the alert: {type(error).__name__}")
+        else:
+            print("monitor: ALERT_WEBHOOK_URL is not set, so the alert goes to this log only")
+
+    for message in publish_errors:
+        print(f"monitor: {message}", file=sys.stderr)
+    if report.failed:
+        # A failed check wins over a publishing error, so retraining still triggers.
+        return EXIT_CHECK_FAILED
+    return EXIT_ERROR if publish_errors else EXIT_OK
+
+
+def _registry_command(action: Callable[[], str]) -> int:
+    """Run a registry action (``register``, ``promote``, ``evaluate-test``).
+
+    Print its report, or exit 10 on a failed check.
+    """
+    # Imported here so `--help` and the stubs stay fast and need no mlflow.
+    from claimfreq.registry import RegistryCheckError
+
+    try:
+        print(action())
+    except RegistryCheckError as error:
+        print(error, file=sys.stderr)
+        return EXIT_CHECK_FAILED
+    return EXIT_OK
+
+
+def _register(args: argparse.Namespace) -> int:
+    """Register the best candidate of the latest train run as challenger; exit 10 if none."""
+
+    def action() -> str:
+        from claimfreq.registry import register
+
+        result = register()
+        lines = []
+        if result.skipped_parents:
+            lines.append(
+                f"register: skipped {result.skipped_parents} newer train run(s) that did not "
+                f"finish; falling back to candidate set {result.candidate_set}"
+            )
+        if result.already_registered:
+            lines.append(
+                f"register: run {result.run_id} (candidate set {result.candidate_set}) is "
+                f"already version {result.version} ({result.semver}); nothing registered"
+            )
+        else:
+            lines.append(
+                f"register: version {result.version} ({result.semver}, {result.algorithm}) "
+                f"from candidate set {result.candidate_set} is the challenger"
+            )
+        return "\n".join(lines)
+
+    return _registry_command(action)
+
+
+def _promote(args: argparse.Namespace) -> int:
+    """Move the champion alias to ``--version``; exit 10 if that version does not exist."""
+
+    def action() -> str:
+        from claimfreq.contracts.model import TAG_SEMVER
+        from claimfreq.registry import promote
+
+        result = promote(args.version)
+        target, previous = result.target, result.previous
+        was = f"version {previous.version}" if previous is not None else "no champion"
+        cleared = "; challenger alias cleared" if result.cleared_challenger else ""
+        return (
+            f"promote: champion is now version {target.version} "
+            f"({target.tags.get(TAG_SEMVER, 'no semver')}); was {was}{cleared}. Restart the api "
+            "container to serve it."
+        )
+
+    return _registry_command(action)
+
+
+def _evaluate_test(args: argparse.Namespace) -> int:
+    """Score the champion on splits/test and log test_* metrics on its run; exit 10 if none."""
+
+    def action() -> str:
+        from claimfreq.evaluation import evaluate_test
+
+        result = evaluate_test()
+        scores = ", ".join(f"{key} {value:.4f}" for key, value in result.metrics.items())
+        return (
+            f"evaluate-test: champion version {result.version} ({result.semver}) on the test "
+            f"split: {scores}; logged on run {result.run_id}"
+        )
+
+    return _registry_command(action)
 
 
 # argparse types raise ArgumentTypeError: for any other error, argparse would print the
@@ -280,12 +429,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Register the best candidate of the latest train run by selection_metric with alias "
         "'challenger', its tags, and the reference dataset, and log its comparison with the "
         "'champion'.",
-        _not_implemented(ROLE_MODELING),
+        _register,
     )
     promote = add(
         "promote",
         "Move the 'champion' alias to a registered model version (a human decision).",
-        _not_implemented(ROLE_MODELING),
+        _promote,
     )
     promote.add_argument(
         "--version", type=_positive_int, required=True, metavar="N", help="registry version"
@@ -293,7 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     add(
         "evaluate-test",
         "Evaluate the champion on splits/test and log test_* metrics.",
-        _not_implemented(ROLE_MODELING),
+        _evaluate_test,
     )
 
     # Role A (Data) owns send-traffic: it replays Role A's test and drift files through the API.
@@ -322,7 +471,7 @@ def build_parser() -> argparse.ArgumentParser:
         "Compare logged predictions, ground truth, and rejections with the champion's "
         "reference dataset; push results to the Evidently UI; exit 10 if any check that ran "
         "failed and post to ALERT_WEBHOOK_URL if set.",
-        _not_implemented(ROLE_SERVING),
+        _monitor,
         epilog=MONITOR_SEMANTICS,
     )
     monitor.add_argument(

@@ -20,6 +20,7 @@ Predict annual claim frequency (`ClaimNb / Exposure`) from driver, vehicle, and 
 
 - Source: [OpenML dataset 41214](https://www.openml.org/d/41214) (`freMTPL2freq`), CC0 license, 678,013 policies, 12 columns.
 - OpenML 41214 contains the same 678,013 policies (identical `IDpol` set and order) with identical `ClaimNb` and rating factors as the [Kaggle copy](https://www.kaggle.com/datasets/karansarpal/fremtpl2-french-motor-tpl-insurance-claims) named in our proposal; both derive from the pre-2022 [CASdatasets](https://github.com/dutangc/CASdatasets) `freMTPL2freq`. Differences: OpenML encodes `Region` as INSEE codes (`R11`–`R94`), while the Kaggle copy uses region names and merges R41 (Lorraine) into "Nord-Pas-de-Calais"; Kaggle's `Exposure` is rounded to 9 decimals.
+- Datasheet and EDA: [docs/datasheet.md](docs/datasheet.md); plots and summary numbers in [docs/eda/](docs/eda/).
 
 ## Stack
 
@@ -40,7 +41,7 @@ These steps reproduce the whole pipeline on one machine, from a fresh clone. Ste
 
 ### 0. Prerequisites
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), with at least **8 GB** of memory in its settings. The full stack (Postgres, MLflow, Airflow, the API, and the Evidently UI) needs about 4 GB.
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), with at least **8 GB** of memory in its settings. The full stack (Postgres, MLflow, Airflow, the API, and the Evidently UI) uses about 2.5 GB, plus 1–2 GB for the trainer container while `train` runs.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) **0.13.9 or newer within 0.13**. An older uv stops with a version error; `uv self update` fixes it. uv installs Python 3.12 itself.
 - git. On macOS, also `brew install libomp` (LightGBM and XGBoost need it).
 
@@ -86,10 +87,12 @@ Teammates with DagsHub access can instead fetch the versioned data with `uv run 
 docker compose up -d                            # postgres and mlflow
 docker compose --profile tools build trainer    # the image every pipeline step runs in
 docker compose --profile airflow up -d          # adds Airflow
+docker compose up -d evidently-ui               # the Evidently UI, which monitor pushes to
 docker compose up -d --build api                # adds the API
 ```
 
 - MLflow: <http://localhost:5001>.
+- Evidently: <http://localhost:8001>. Start it before `monitor` runs: when `monitor` cannot push its snapshot, it exits 1, even if every check passed.
 - Airflow: <http://localhost:8080>, with no login. It is only reachable from this machine.
 - API: <http://localhost:8000/docs>. Until the API has loaded a champion (step 6), `/health` answers HTTP 503 and `docker compose ps` lists `api` as unhealthy; both are expected.
   - The API is in the `api` profile, so a plain `docker compose up -d` leaves port 8000 free for a dev server. Naming the service, as above, starts it without `--profile api`.
@@ -113,7 +116,7 @@ docker compose exec airflow-scheduler airflow dags trigger training
 
 The `training` DAG runs `dvc_repro → train → register`. In MLflow, the candidates appear under the `claim-frequency` experiment, and the best one is registered as model `claim-frequency` with alias `challenger`. On the full data, `train` takes about 6 minutes, because FLAML searches for `training.flaml_time_budget_s` (300 s in `params.yaml`).
 
-### 6. Promote and serve ⏳ [#15](https://github.com/RyanChenJung/claim-frequency-mlops/issues/15), [#17](https://github.com/RyanChenJung/claim-frequency-mlops/issues/17)
+### 6. Promote and serve
 
 Pick the version number `N` of the challenger in MLflow (Models → `claim-frequency`). Promotion is a human decision ([ADR-0007](docs/adr/0007-semver-and-human-promotion.md)). To compare the challenger with the champion, open the version's source run: `register` logs the comparison there as tags, against the version that was champion when it ran (`champion_version`). `beats_champion` is `true`, `false`, `no_champion`, or `incomparable` (the schema changed), and `champion_val_<metric>` is that champion re-scored on the same validation split.
 
@@ -178,11 +181,11 @@ Otherwise the scheduled run at the next full hour checks these batches again, po
 ### 10. Stop
 
 ```bash
-docker compose --profile airflow --profile api down       # keeps the data in Docker volumes
-docker compose --profile airflow --profile api down -v    # also deletes the data, for a fresh start
+docker compose --profile airflow --profile monitoring --profile api down       # keeps the data in Docker volumes
+docker compose --profile airflow --profile monitoring --profile api down -v    # also deletes the data, for a fresh start
 ```
 
-Name both profiles: `down` leaves running the services of any profile you do not name, so without `--profile api` the API keeps running.
+Name all three profiles: `down` leaves running the services of any profile you do not name, so without `--profile api` the API keeps running.
 
 ### Troubleshooting
 
@@ -190,13 +193,13 @@ Name both profiles: `down` leaves running the services of any profile you do not
 - **`Set AIRFLOW_FERNET_KEY, AIRFLOW_JWT_SECRET, and HOST_REPO_DIR in .env`**: `airflow-init` checks these before Airflow starts. See step 2.
 - **Port 5000 is taken on macOS**: that is the AirPlay Receiver, which is why MLflow is published on 5001.
 - **uv `required-version` error**: run `uv self update`.
-- **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`**: Postgres sets the password only on the first start of an empty volume. Put the old value back, or start fresh with `docker compose --profile airflow --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, and the prediction logs, but not `data/`.
+- **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`**: Postgres sets the password only on the first start of an empty volume. Put the old value back, or start fresh with `docker compose --profile airflow --profile monitoring --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, and the prediction logs, but not `data/`.
 - **Airflow tasks fail with `permission denied` on `/var/run/docker.sock` (Linux)**: the socket belongs to the `docker` group. Add that group id to `airflow-scheduler` with `group_add` in `docker-compose.yml`.
-- **A task fails with exit code 3**: that command is still a stub, and the message names the role that owns it. Exit 10 means a check failed, and exit 1 an unexpected error ([contracts: exit codes](docs/contracts.md#cli--clipy)).
+- **A task fails with exit code 3**: that command is still a stub, and the message names the role that owns it. Exit 10 means a check failed, and exit 1 an unexpected error ([contracts: exit codes](docs/contracts.md#cli--clipy)). Exit 124 means a `monitor` run hung until its 30-minute `timeout` ended it, for example on an Evidently UI that never answered. When it hangs in the Evidently push, the checks have already run: their lines are in the task log above the hang, but a failed check then sends no alert and triggers no retraining. Trigger `monitor` again once the UI answers.
 
 ## Development
 
-Work on a branch per issue and open a PR with `Closes #N`. `main` is protected: CI (lint, format, tests, DAG validation, `requirements.txt` freshness, image builds) must be green to merge. The [dev setup](docs/contracts.md#dev-setup) and each role's [day-1 quickstart](docs/contracts.md#develop-against-fakes) are in the contracts.
+Work on a branch per issue and open a PR with `Closes #N`; the [PR template](.github/pull_request_template.md) has the checklist. `main` is protected: CI (lint, format, tests, DAG validation, `requirements.txt` freshness, image builds) must be green to merge. The [dev setup](docs/contracts.md#dev-setup) and each role's [day-1 quickstart](docs/contracts.md#develop-against-fakes) are in the contracts.
 
 ## AI assistance
 
