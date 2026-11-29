@@ -5,8 +5,9 @@ that ``/model-info`` serves. ``build_model_info`` turns the registry data into t
 and needs no MLflow server, so it is easy to test.
 
 The API refuses a champion whose ``schema_hash`` tag differs from the code's ``schema_hash()``
-(docs/contracts.md, API). Such a model was trained on other features, so its predictions
-would be wrong. ``check_schema_hash`` runs before the model is downloaded.
+(docs/contracts.md, API). Such a model was trained on a different feature spec (names, order,
+dtypes, bounds, or categories) from the one the API validates. ``check_schema_hash`` runs
+before the model is downloaded.
 """
 
 import math
@@ -42,9 +43,11 @@ def check_schema_hash(version: str, tags: Mapping[str, str]) -> None:
     tagged = tags.get(TAG_SCHEMA_HASH)
     expected = schema_hash()
     if tagged is not None and tagged != expected:
+        shown = tagged or "(empty)"
         raise SchemaMismatchError(
-            f"model version {version} has schema_hash {tagged}, but the code's is {expected}. "
-            "Promote a version trained with this code's schema"
+            f"model version {version} has schema_hash {shown}, but the code's is {expected}. "
+            "Promote a version trained with this code's schema, or run the API on the code "
+            "this version was trained with (in compose, rebuild the api image)"
         )
 
 

@@ -303,7 +303,11 @@ def test_without_a_champion_everything_is_503(no_champion, db_url):
     assert count_rows(db_url, prediction_log) == 0
 
 
-def test_the_app_retries_until_the_champion_loads(db_url, monkeypatch):
+# A schema mismatch must not stop the retries: promoting a matching champion fixes it.
+@pytest.mark.parametrize(
+    "error", [RuntimeError("no champion yet"), SchemaMismatchError("schema_hash differs")]
+)
+def test_the_app_retries_until_the_champion_loads(db_url, monkeypatch, error):
     monkeypatch.setattr(app_module, "CHAMPION_RETRY_SECONDS", 0.01)
     model_ref = build_model_info("1", {**TAGS, "semver": "1.0.0"}, "run1", 0, {})
     attempts = []
@@ -312,7 +316,7 @@ def test_the_app_retries_until_the_champion_loads(db_url, monkeypatch):
     def load_on_third_try(_tracking_uri):
         attempts.append(1)
         if len(attempts) < 3:
-            raise RuntimeError("no champion yet")
+            raise error
         loaded.set()
         return TrueFrequencyModel(), model_ref
 
@@ -367,12 +371,17 @@ def test_check_schema_hash_refuses_another_hash_and_names_both():
         check_schema_hash("3", {**TAGS, "schema_hash": OTHER_HASH})
 
 
+def test_check_schema_hash_refuses_an_empty_tag():
+    with pytest.raises(SchemaMismatchError, match=r"schema_hash \(empty\)"):
+        check_schema_hash("3", {**TAGS, "schema_hash": ""})
+
+
 def test_check_schema_hash_leaves_a_missing_tag_to_build_model_info():
     check_schema_hash("3", {key: value for key, value in TAGS.items() if key != "schema_hash"})
 
 
 def test_load_champion_refuses_a_mismatch_before_downloading_the_model(monkeypatch):
-    import mlflow
+    import mlflow.pyfunc  # The full module, so the load_model patch lands on the real function.
 
     class FakeClient:
         def __init__(self, tracking_uri):
@@ -385,8 +394,10 @@ def test_load_champion_refuses_a_mismatch_before_downloading_the_model(monkeypat
 
     downloads = []
     monkeypatch.setattr(mlflow, "MlflowClient", FakeClient)
+    # load_champion sets the tracking URI globally; keep it from leaking into later tests.
+    monkeypatch.setattr(mlflow, "set_tracking_uri", lambda _uri: None)
     monkeypatch.setattr(mlflow.pyfunc, "load_model", lambda uri: downloads.append(uri))
-    with pytest.raises(SchemaMismatchError):
+    with pytest.raises(SchemaMismatchError, match=f"model version 3 has schema_hash {OTHER_HASH}"):
         champion_module.load_champion("http://mlflow.invalid")
     assert downloads == []
 

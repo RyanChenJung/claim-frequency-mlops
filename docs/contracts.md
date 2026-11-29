@@ -127,7 +127,7 @@ Training and monitoring use the same code ([ADR-0002](adr/0002-poisson-deviance-
 - **Factory:** `create_app(model: FrequencyModel | None = None, model_ref: ModelInfoResponse | None = None)`, so tests inject a model without MLflow.
 - **Dev identity.** With an injected model and no `model_ref`, the app reports name `claim-frequency`, version `"0"`, semver `"0.0.0"`, alias `dev`, and `"dev"` for every lineage field (`run_id`, `schema_hash`, `data_hash`, `git_commit`, `algorithm`); `trained_at` and `metrics` are Role D's choice. `/predict` responses and `prediction_log` rows carry the same name, version, and semver.
 - **Champion loading.** Without an injected model, the app loads `@champion` at startup. If no champion exists yet, it retries every 30 s and stays 503 until it loads one.
-- **Schema check** (not implemented yet). If the champion's `schema_hash` tag differs from `schema_hash()` in the app's code, the app does not load it. It stays 503, logs why, and retries every 30 s, so promoting a champion with a matching hash fixes it without a restart.
+- **Schema check.** If the champion's `schema_hash` tag differs from `schema_hash()` in the app's code, the app does not load it. It stays 503, logs why, and retries every 30 s, so promoting a champion with a matching hash fixes it without a restart.
 - **Switching models.** After `promote`, restart the `api` container ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The first champion is `1.0.0`.
 
 ### Monitoring logs — [`logs.py`](../src/claimfreq/contracts/logs.py)
