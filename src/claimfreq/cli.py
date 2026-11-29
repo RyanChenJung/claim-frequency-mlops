@@ -26,6 +26,7 @@ behind ``uv run`` on the host (docs/contracts.md, Runtime).
 import argparse
 import sys
 import traceback
+import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -172,16 +173,8 @@ def _monitor(args: argparse.Namespace) -> int:
         print(f"monitor: {check.line()}")
 
     # Publishing must not hide a failed check, so its errors are collected, not raised.
+    # The alert goes first: it has its own timeout, so a slow Evidently UI cannot delay it.
     publish_errors = []
-    if report.snapshot is None:
-        print("monitor: no Evidently snapshot, because the drift checks were skipped")
-    else:
-        try:
-            publish.push_snapshot(env.get(env.EVIDENTLY_UI_URL), report.snapshot, window)
-            print(f"monitor: pushed the snapshot to project {publish.EVIDENTLY_PROJECT!r}")
-        except Exception as error:
-            publish_errors.append(f"could not push the snapshot: {type(error).__name__}: {error}")
-
     if report.failed:
         names = ", ".join(check.name for check in report.failed)
         print(f"monitor: failed checks: {names}", file=sys.stderr)
@@ -192,9 +185,22 @@ def _monitor(args: argparse.Namespace) -> int:
                 print("monitor: sent the alert to ALERT_WEBHOOK_URL")
             except Exception as error:
                 # The URL is a secret, so the message names the variable, never its value.
-                publish_errors.append(f"could not send the alert: {type(error).__name__}")
+                # The HTTP status code is safe to print; str(error) is not, as it can hold the URL.
+                status = f" {error.code}" if isinstance(error, urllib.error.HTTPError) else ""
+                publish_errors.append(f"could not send the alert: {type(error).__name__}{status}")
         else:
             print("monitor: ALERT_WEBHOOK_URL is not set, so the alert goes to this log only")
+
+    if report.snapshot is None:
+        print("monitor: no Evidently snapshot, because the drift checks were skipped")
+    else:
+        try:
+            publish.push_snapshot_with_timeout(
+                env.get(env.EVIDENTLY_UI_URL), report.snapshot, window
+            )
+            print(f"monitor: pushed the snapshot to project {publish.EVIDENTLY_PROJECT!r}")
+        except Exception as error:
+            publish_errors.append(f"could not push the snapshot: {type(error).__name__}: {error}")
 
     for message in publish_errors:
         print(f"monitor: {message}", file=sys.stderr)
