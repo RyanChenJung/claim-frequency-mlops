@@ -2,12 +2,14 @@
 
 - ``push_snapshot`` adds one snapshot per run to the ``claim-frequency`` project of the
   Evidently UI at ``EVIDENTLY_UI_URL``. On the first run it creates the project and its
-  dashboard: three line charts, with one point per monitor run.
+  dashboard: three line charts, with one point per monitor run. ``push_snapshot_with_timeout``
+  gives up after ``PUSH_TIMEOUT_S``, because Evidently sends its requests with no timeout.
 - ``send_alert`` posts a Discord webhook body ``{"content": "..."}`` to ``ALERT_WEBHOOK_URL``.
   The URL is a secret: it lives only in ``.env``, and this module never prints it.
 """
 
 import json
+import threading
 import urllib.request
 from typing import Any
 
@@ -21,6 +23,8 @@ EVIDENTLY_PROJECT_DESCRIPTION = "Drift of the served claim frequency model (clai
 # Discord rejects a message longer than 2000 characters.
 DISCORD_MAX_LENGTH = 2000
 WEBHOOK_TIMEOUT_S = 10
+# Evidently 0.7.23's RemoteWorkspace takes no timeout, so a hung UI would block monitor forever.
+PUSH_TIMEOUT_S = 60
 
 
 def _workspace(url: str) -> Any:
@@ -108,6 +112,31 @@ def push_snapshot(url: str, snapshot: Any, window: Window) -> str:
             project.dashboard.add_panel(panel)
     workspace.add_run(project.id, snapshot, name=snapshot_name(window))
     return str(project.id)
+
+
+def push_snapshot_with_timeout(url: str, snapshot: Any, window: Window) -> str:
+    """Run ``push_snapshot``, but raise ``TimeoutError`` after ``PUSH_TIMEOUT_S`` seconds.
+
+    The push runs in a daemon thread, so ``claimfreq monitor`` can still exit after a timeout:
+    the thread is left behind, and it ends with the process.
+    """
+    timeout_s = PUSH_TIMEOUT_S
+    result: dict[str, Any] = {}
+
+    def push() -> None:
+        try:
+            result["project_id"] = push_snapshot(url, snapshot, window)
+        except Exception as error:  # noqa: BLE001 - raised again in the caller's thread
+            result["error"] = error
+
+    thread = threading.Thread(target=push, name="evidently-push", daemon=True)
+    thread.start()
+    thread.join(timeout_s)
+    if thread.is_alive():
+        raise TimeoutError(f"the Evidently UI did not answer within {timeout_s:.0f} s")
+    if "error" in result:
+        raise result["error"]
+    return result["project_id"]
 
 
 def alert_message(failed: list[CheckResult], window: Window) -> str:

@@ -3,7 +3,9 @@
 The Evidently UI and the webhook are faked, so no network is needed.
 """
 
+import io
 import json
+import threading
 import urllib.error
 import uuid
 from datetime import UTC, datetime
@@ -166,6 +168,48 @@ def test_send_alert_posts_a_discord_body(posted):
     assert request.get_method() == "POST"
     assert json.loads(request.data) == {"content": "hello"}
     assert request.get_header("Content-type") == "application/json"
+    # Discord blocks Python's default User-Agent. urllib stores the name as "User-agent".
+    assert request.get_header("User-agent") == "claimfreq-monitor"
+
+
+# --- push_snapshot_with_timeout -----------------------------------------------------------------
+
+
+def test_push_with_timeout_returns_the_project_id(workspace):
+    project_id = publish.push_snapshot_with_timeout("http://ui", "snapshot-1", Window())
+    assert project_id == str(workspace.projects[0].id)
+
+
+def test_push_with_timeout_raises_the_push_error(monkeypatch):
+    def broken(url):
+        raise ConnectionError("Evidently UI is down")
+
+    monkeypatch.setattr(publish, "_workspace", broken)
+    with pytest.raises(ConnectionError, match="down"):
+        publish.push_snapshot_with_timeout("http://ui", "snapshot-1", Window())
+
+
+def test_push_with_timeout_gives_up_on_a_hung_ui(hung_ui):
+    with pytest.raises(TimeoutError, match="did not answer"):
+        publish.push_snapshot_with_timeout("http://ui", "snapshot-1", Window())
+    # A non-daemon thread would keep `claimfreq monitor` alive until the push returned.
+    pushes = [t for t in threading.enumerate() if t.name == "evidently-push"]
+    assert pushes and all(t.daemon for t in pushes)
+
+
+@pytest.fixture
+def hung_ui(monkeypatch):
+    """An Evidently UI that never answers, until the test ends."""
+    release = threading.Event()
+
+    def hang(url):
+        release.wait(timeout=30)
+        raise ConnectionError("released")
+
+    monkeypatch.setattr(publish, "_workspace", hang)
+    monkeypatch.setattr(publish, "PUSH_TIMEOUT_S", 0.1)
+    yield
+    release.set()
 
 
 # --- The CLI ------------------------------------------------------------------------------------
@@ -196,7 +240,7 @@ def fake_monitor(monkeypatch, workspace, posted):
 
 
 def test_cli_pushes_the_snapshot_and_alerts_on_failure(
-    fake_monitor, workspace, posted, monkeypatch
+    fake_monitor, workspace, posted, monkeypatch, capsys
 ):
     monkeypatch.setenv(env.ALERT_WEBHOOK_URL, SECRET_URL)
     fake_monitor(failed=True)
@@ -204,6 +248,48 @@ def test_cli_pushes_the_snapshot_and_alerts_on_failure(
     assert len(workspace.runs) == 1
     assert len(posted) == 1
     assert "column_swap-1" in json.loads(posted[0].data)["content"]
+    captured = capsys.readouterr()
+    assert "secret-token" not in captured.out + captured.err
+
+
+def test_cli_sends_the_alert_before_the_push(fake_monitor, workspace, monkeypatch):
+    events = []
+    monkeypatch.setattr(publish, "send_alert", lambda url, message: events.append("alert"))
+    real_add_run = workspace.add_run
+    monkeypatch.setattr(
+        workspace, "add_run", lambda *a, **k: (events.append("push"), real_add_run(*a, **k))
+    )
+    monkeypatch.setenv(env.ALERT_WEBHOOK_URL, SECRET_URL)
+    fake_monitor(failed=True)
+    assert main(["monitor"]) == EXIT_CHECK_FAILED
+    assert events == ["alert", "push"]
+
+
+def test_cli_hung_ui_still_alerts_and_exits_10(fake_monitor, hung_ui, posted, monkeypatch, capsys):
+    monkeypatch.setenv(env.ALERT_WEBHOOK_URL, SECRET_URL)
+    fake_monitor(failed=True)
+    assert main(["monitor"]) == EXIT_CHECK_FAILED
+    assert len(posted) == 1
+    assert "could not push the snapshot: TimeoutError" in capsys.readouterr().err
+
+
+def test_cli_hung_ui_exits_1_when_the_checks_pass(fake_monitor, hung_ui, capsys):
+    fake_monitor(failed=False)
+    assert main(["monitor"]) == EXIT_ERROR
+    assert "could not push the snapshot: TimeoutError" in capsys.readouterr().err
+
+
+def test_cli_alert_error_shows_the_http_status(fake_monitor, monkeypatch, capsys):
+    def not_found(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, io.BytesIO())
+
+    monkeypatch.setattr(publish.urllib.request, "urlopen", not_found)
+    monkeypatch.setenv(env.ALERT_WEBHOOK_URL, SECRET_URL)
+    fake_monitor(failed=True)
+    assert main(["monitor"]) == EXIT_CHECK_FAILED
+    captured = capsys.readouterr()
+    assert "could not send the alert: HTTPError 404" in captured.err
+    assert "secret-token" not in captured.out + captured.err
 
 
 def test_cli_does_not_alert_when_every_check_passes(fake_monitor, workspace, posted, monkeypatch):
