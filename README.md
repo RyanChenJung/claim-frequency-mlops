@@ -130,6 +130,8 @@ until curl -sf localhost:8000/health > /dev/null; do sleep 2; done   # wait for 
 curl -s localhost:8000/model-info               # the first champion reports semver 1.0.0
 ```
 
+If the `until` loop hasn't finished after a minute, see [Troubleshooting](#troubleshooting).
+
 `promote` moves `champion` to version N and, if `challenger` pointed at N, removes `challenger`, so `challenger` never names the current champion.
 
 The API's interactive docs are at <http://localhost:8000/docs>.
@@ -204,6 +206,7 @@ Name all three profiles: `down` leaves running the services of any profile you d
 - **`no configuration file provided`**: run compose from the repo root, or add `--project-directory <repo>`.
 - **`Set AIRFLOW_FERNET_KEY, AIRFLOW_JWT_SECRET, and HOST_REPO_DIR in .env`**: `airflow-init` checks these before Airflow starts. See step 2.
 - **Port 5000 is taken on macOS**: that is the AirPlay Receiver, which is why MLflow is published on 5001.
+- **`api` stays unhealthy, or the wait loop in step 6 never ends**: the API tries to load the champion every 30 s, and each `Could not load the champion (...)` line in `docker compose logs --tail 20 api` says why. `model version N has schema_hash X, but the code's is Y` means the champion was trained on a different feature spec (the rating factors' names, order, dtypes, bounds, or categories) than the code in the api image, which keeps the source from its last build (step 4). Rebuild the api image first: `docker compose build api && docker compose up -d api`. That fixes a stale image, for example after a `git pull` that changed `src/claimfreq/contracts/schema.py`. If the new lines still show a mismatch, fix the champion instead: promote a version whose `schema_hash` tag in MLflow equals the code's, such as the previous champion (`promote` printed it as `was version M`), or train and promote a new one (steps 5 and 6). The API picks it up at its next attempt, without a restart.
 - **uv `required-version` error**: run `uv self update`.
 - **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`**: Postgres sets the password only on the first start of an empty volume. Put the old value back, or start fresh with `docker compose --profile airflow --profile monitoring --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, the prediction logs, and the Evidently dashboard history, but not `data/`.
 - **Airflow tasks fail with `permission denied` on `/var/run/docker.sock` (Linux)**: the socket belongs to the `docker` group. Add that group id to `airflow-scheduler` with `group_add` in `docker-compose.yml`.
