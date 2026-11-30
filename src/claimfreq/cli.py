@@ -51,11 +51,11 @@ MONITOR_SEMANTICS = (
     "--batch-id filter); monitor logs 'no data in window' and exits 0. Rejection rate runs "
     "whenever the window has at least one request. Data drift and prediction drift run only "
     "with at least monitor.min_predictions predictions; otherwise they are reported as "
-    "'skipped (too few predictions)'. Calibration and live deviance run only on the "
-    "predictions that have ground truth; with none, they are reported as 'skipped (no ground "
-    "truth yet)'. A skipped check never fails the run: exit 10 if any check that ran failed; "
-    "otherwise exit 1 if the Evidently push failed, else 0. No snapshot is pushed when the "
-    "drift checks are skipped."
+    "'skipped (too few predictions: n < min_predictions)'. Calibration and live deviance run "
+    "only on the predictions that have ground truth; with none, they are reported as 'skipped "
+    "(no ground truth yet)'. A skipped check never fails the run: exit 10 if any check that "
+    "ran failed; otherwise exit 1 if the Evidently push failed, else 0. No snapshot is pushed "
+    "when the drift checks are skipped."
 )
 
 

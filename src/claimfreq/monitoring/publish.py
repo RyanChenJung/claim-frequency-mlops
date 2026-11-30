@@ -114,16 +114,13 @@ def push_snapshot(url: str, snapshot: Any, window: Window) -> str:
     return str(project.id)
 
 
-def push_snapshot_with_timeout(
-    url: str, snapshot: Any, window: Window, timeout_s: float | None = None
-) -> str:
-    """Run ``push_snapshot``, but raise ``TimeoutError`` if it takes longer than ``timeout_s``.
+def push_snapshot_with_timeout(url: str, snapshot: Any, window: Window) -> str:
+    """Run ``push_snapshot``, but raise ``TimeoutError`` after ``PUSH_TIMEOUT_S`` seconds.
 
-    ``timeout_s`` defaults to ``PUSH_TIMEOUT_S``. The push runs in a daemon thread. After a
-    timeout the thread is left behind, and it ends when the process exits.
+    The push runs in a daemon thread, so ``claimfreq monitor`` can still exit after a timeout:
+    the thread is left behind, and it ends with the process.
     """
-    if timeout_s is None:
-        timeout_s = PUSH_TIMEOUT_S
+    timeout_s = PUSH_TIMEOUT_S
     result: dict[str, Any] = {}
 
     def push() -> None:

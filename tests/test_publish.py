@@ -191,7 +191,10 @@ def test_push_with_timeout_raises_the_push_error(monkeypatch):
 
 def test_push_with_timeout_gives_up_on_a_hung_ui(hung_ui):
     with pytest.raises(TimeoutError, match="did not answer"):
-        publish.push_snapshot_with_timeout("http://ui", "snapshot-1", Window(), timeout_s=0.1)
+        publish.push_snapshot_with_timeout("http://ui", "snapshot-1", Window())
+    # A non-daemon thread would keep `claimfreq monitor` alive until the push returned.
+    pushes = [t for t in threading.enumerate() if t.name == "evidently-push"]
+    assert pushes and all(t.daemon for t in pushes)
 
 
 @pytest.fixture
@@ -267,6 +270,12 @@ def test_cli_hung_ui_still_alerts_and_exits_10(fake_monitor, hung_ui, posted, mo
     fake_monitor(failed=True)
     assert main(["monitor"]) == EXIT_CHECK_FAILED
     assert len(posted) == 1
+    assert "could not push the snapshot: TimeoutError" in capsys.readouterr().err
+
+
+def test_cli_hung_ui_exits_1_when_the_checks_pass(fake_monitor, hung_ui, capsys):
+    fake_monitor(failed=False)
+    assert main(["monitor"]) == EXIT_ERROR
     assert "could not push the snapshot: TimeoutError" in capsys.readouterr().err
 
 

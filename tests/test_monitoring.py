@@ -351,7 +351,8 @@ def test_cli_failed_check_exits_10(cli_db, capsys):
 def test_cli_batch_id_reads_only_that_batch(cli_db, test_split, capsys):
     engine, _ = cli_db
     log_traffic(engine, test_split, "clean-1")
-    log_rejections(engine, 10, "schema_break-1")
+    # 20 of 220 requests would fail the rejection rate, so the exit code catches it too.
+    log_rejections(engine, 20, "schema_break-1")
     assert main(["monitor", "--batch-id", "clean-1"]) == EXIT_OK
     out = capsys.readouterr().out
     assert f"{N_POLICIES // REQUEST_SIZE} requests" in out
