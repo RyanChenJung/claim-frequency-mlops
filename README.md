@@ -171,6 +171,8 @@ docker compose exec airflow-scheduler airflow dags trigger monitor --conf '{"bat
 - The Evidently dashboard shows the drifted rating factors.
 - If `ALERT_WEBHOOK_URL` is set, a Discord message names the failed checks.
 
+The Evidently dashboard shows data drift and prediction drift only. Calibration, live deviance, and the rejection rate are in the Airflow log, and a Discord message names them when they fail. `schema_break` and `out_of_bounds` add no point at all: the API rejects every request, so the drift checks are skipped and no snapshot is pushed.
+
 The other scenarios are `schema_break`, `out_of_bounds`, `portfolio_shift`, and `concept_drift`. [`docs/contracts.md`](docs/contracts.md#what-the-monitor-must-catch) lists which checks each one must trip.
 
 Each of them fails a check too, so each run triggers `training` again. Training runs one at a time, about 6 minutes each, and each run registers one more model version. To check a scenario without retraining, add `"retrain_on_drift": false` to the conf, for example `--conf '{"batch_id": "portfolio_shift-1", "retrain_on_drift": false}'`.
@@ -203,9 +205,9 @@ Name all three profiles: `down` leaves running the services of any profile you d
 - **`Set AIRFLOW_FERNET_KEY, AIRFLOW_JWT_SECRET, and HOST_REPO_DIR in .env`**: `airflow-init` checks these before Airflow starts. See step 2.
 - **Port 5000 is taken on macOS**: that is the AirPlay Receiver, which is why MLflow is published on 5001.
 - **uv `required-version` error**: run `uv self update`.
-- **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`**: Postgres sets the password only on the first start of an empty volume. Put the old value back, or start fresh with `docker compose --profile airflow --profile monitoring --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, and the prediction logs, but not `data/`.
+- **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`**: Postgres sets the password only on the first start of an empty volume. Put the old value back, or start fresh with `docker compose --profile airflow --profile monitoring --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, the prediction logs, and the Evidently dashboard history, but not `data/`.
 - **Airflow tasks fail with `permission denied` on `/var/run/docker.sock` (Linux)**: the socket belongs to the `docker` group. Add that group id to `airflow-scheduler` with `group_add` in `docker-compose.yml`.
-- **A task fails with exit code 3**: that command is still a stub, and the message names the role that owns it. Exit 10 means a check failed, and exit 1 an unexpected error ([contracts: exit codes](docs/contracts.md#cli--clipy)). Exit 124 means a `monitor` run hung until its 30-minute `timeout` ended it, for example on an Evidently UI that never answered. When it hangs in the Evidently push, the checks have already run: their lines are in the task log above the hang, but a failed check then sends no alert and triggers no retraining. Trigger `monitor` again once the UI answers.
+- **A task fails with exit code 3**: that command is still a stub, and the message names the role that owns it. Exit 10 means a check failed, and exit 1 an unexpected error ([contracts: exit codes](docs/contracts.md#cli--clipy)). Exit 124 means a `monitor` run hung until its 30-minute `timeout` ended it; the task log shows how far it got. Trigger `monitor` again once the stack answers. A hung Evidently UI does not cause a 124: `monitor` sends any alert first, gives up on the push after 60 s (`could not push the snapshot: TimeoutError` in the log), and exits 10 if a check failed, else 1. Only that run's point is then missing from the dashboard.
 
 ## Development
 

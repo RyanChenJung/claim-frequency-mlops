@@ -7,7 +7,7 @@ noise (docs/contracts.md, Develop against fakes).
 
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -45,9 +45,10 @@ from claimfreq.monitoring.checks import (
     REJECTION_RATE,
     Status,
     check_calibration,
+    check_rejection_rate,
     run_checks,
 )
-from claimfreq.monitoring.window import Window, load_window
+from claimfreq.monitoring.window import REQUEST_ID, Window, WindowData, load_window
 
 N_POLICIES = 20_000
 REQUEST_SIZE = 100  # policies per logged request, like traffic.batch_size
@@ -196,6 +197,23 @@ def test_too_few_predictions_skips_the_drift_checks(engine, reference, test_spli
     assert report.snapshot is None
 
 
+def test_drift_checks_run_at_exactly_min_predictions(engine, reference, test_split):
+    log_traffic(engine, test_split.head(PARAMS.monitor.min_predictions), "edge")
+    _, report = failed_checks(engine, reference, "edge")
+    statuses = {check.name: check.status for check in report.checks}
+    # Only "not skipped": on so few predictions, data drift can fail on clean traffic.
+    assert statuses[DATA_DRIFT] is not Status.SKIPPED
+    assert statuses[PREDICTION_DRIFT] is not Status.SKIPPED
+
+
+def test_a_skipped_check_says_skipped_once(engine, reference, test_split):
+    log_traffic(engine, test_split.head(150), "small", with_ground_truth=False)
+    _, report = failed_checks(engine, reference, "small")
+    lines = {check.name: check.line() for check in report.checks}
+    assert lines[DATA_DRIFT] == "data_drift: skipped (too few predictions: 150 < 200)"
+    assert lines[CALIBRATION] == "calibration: skipped (no ground truth yet)"
+
+
 def test_no_ground_truth_skips_calibration_and_deviance(engine, reference, test_split):
     log_traffic(engine, test_split, "no-truth", with_ground_truth=False)
     _, report = failed_checks(engine, reference, "no-truth")
@@ -213,6 +231,25 @@ def test_prediction_drift_can_be_reported_without_failing(engine, reference, tes
     assert failed == {DATA_DRIFT}
     detail = next(c for c in report.checks if c.name == PREDICTION_DRIFT).detail
     assert "ignored" in detail
+
+
+def test_factor_drift_alone_fails_only_data_drift(engine, reference, test_split):
+    # TrueFrequencyModel ignores VehBrand, so the predictions do not move.
+    one_brand = test_split.assign(VehBrand="B12")
+    log_traffic(engine, one_brand, "brand-1")
+    params = MonitorParams(drift_share_max=0.1)  # 1 of 9 factors fails
+    failed, _ = failed_checks(engine, reference, "brand-1", params)
+    assert failed == {DATA_DRIFT}
+
+
+def test_rejection_rate_at_the_max_passes():
+    data = WindowData(pd.DataFrame({REQUEST_ID: [str(i) for i in range(19)]}), n_rejected=1)
+    assert check_rejection_rate(data, PARAMS.monitor).status is Status.PASSED  # 1/20 = 0.05
+
+
+def test_calibration_ratio_is_predicted_over_observed():
+    labelled = pd.DataFrame({CLAIM_NB: [2.0], EXPOSURE: [1.0], PREDICTED_FREQUENCY: [1.0]})
+    assert check_calibration(labelled, PARAMS.monitor).value == 0.5
 
 
 def test_no_observed_claims_fails_calibration():
@@ -239,6 +276,9 @@ def test_window_filters_by_time_and_batch(engine, test_split):
     assert sizes(Window(batch_id="early")) == (100, 0)
     # A naive time is read as UTC.
     assert sizes(Window(since=(T0 + timedelta(hours=1)).replace(tzinfo=None))) == (200, 3)
+    # A time with another offset is turned into UTC.
+    plus_two = (T0 + timedelta(hours=1)).astimezone(timezone(timedelta(hours=2)))
+    assert sizes(Window(since=plus_two)) == (200, 3)
 
 
 def test_window_joins_ground_truth_and_counts_requests(engine, test_split):
@@ -306,3 +346,14 @@ def test_cli_failed_check_exits_10(cli_db, capsys):
     captured = capsys.readouterr()
     assert "monitor: rejection_rate: failed" in captured.out
     assert "failed checks: rejection_rate" in captured.err
+
+
+def test_cli_batch_id_reads_only_that_batch(cli_db, test_split, capsys):
+    engine, _ = cli_db
+    log_traffic(engine, test_split, "clean-1")
+    # 20 of 220 requests would fail the rejection rate, so the exit code catches it too.
+    log_rejections(engine, 20, "schema_break-1")
+    assert main(["monitor", "--batch-id", "clean-1"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert f"{N_POLICIES // REQUEST_SIZE} requests" in out
+    assert "rejection_rate: passed (0 of" in out

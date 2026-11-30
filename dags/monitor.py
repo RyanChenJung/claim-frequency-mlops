@@ -81,11 +81,10 @@ with DAG(
 ):
     monitor = trainer_task(
         "monitor",
-        # `timeout` ends a run that hangs, for example on an Evidently UI that accepts the
-        # connection but never answers. The container exits 124, which never retrains, and
+        # `timeout` ends a run that hangs. The container exits 124, which never retrains, and
         # the next hourly run can start; a normal run takes seconds. `-v` logs the timeout
-        # before the 124. The checks may already have run: a hang in the Evidently push
-        # drops a failed check's alert and its retraining. Airflow's
+        # before the 124. A hung Evidently UI does not get this far: monitor sends the alert
+        # first and gives up on the push after publish.PUSH_TIMEOUT_S. Airflow's
         # execution_timeout would leave the container running: DockerOperator then fails to
         # remove it while it runs (auto_remove="success"), and that error replaces the timeout.
         "timeout -v 30m claimfreq monitor {{ monitor_args(dag_run.run_type, params,"

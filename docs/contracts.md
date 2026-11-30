@@ -127,7 +127,7 @@ Training and monitoring use the same code ([ADR-0002](adr/0002-poisson-deviance-
 - **Factory:** `create_app(model: FrequencyModel | None = None, model_ref: ModelInfoResponse | None = None)`, so tests inject a model without MLflow.
 - **Dev identity.** With an injected model and no `model_ref`, the app reports name `claim-frequency`, version `"0"`, semver `"0.0.0"`, alias `dev`, and `"dev"` for every lineage field (`run_id`, `schema_hash`, `data_hash`, `git_commit`, `algorithm`); `trained_at` and `metrics` are Role D's choice. `/predict` responses and `prediction_log` rows carry the same name, version, and semver.
 - **Champion loading.** Without an injected model, the app loads `@champion` at startup. If no champion exists yet, it retries every 30 s and stays 503 until it loads one.
-- **Schema check** (not implemented yet). If the champion's `schema_hash` tag differs from `schema_hash()` in the app's code, the app does not load it. It stays 503, logs why, and retries every 30 s, so promoting a champion with a matching hash fixes it without a restart.
+- **Schema check.** If the champion's `schema_hash` tag differs from `schema_hash()` in the app's code, the app does not load it. It stays 503, logs why, and retries every 30 s, so promoting a champion with a matching hash fixes it without a restart.
 - **Switching models.** After `promote`, restart the `api` container ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The first champion is `1.0.0`.
 
 ### Monitoring logs — [`logs.py`](../src/claimfreq/contracts/logs.py)
@@ -187,7 +187,7 @@ Each **drift scenario** (`DriftScenario`) is a corruption of the test split. All
 | Check | Runs when (otherwise it is reported as skipped) | Fails when |
 |---|---|---|
 | Rejection rate | the window has at least one request | rejected requests / all requests > `rejection_rate_max` |
-| Data drift | the window has at least `min_predictions` predictions; otherwise "skipped (too few predictions)" | the share of drifted rating factors is ≥ `drift_share_max` |
+| Data drift | the window has at least `min_predictions` predictions; otherwise "skipped (too few predictions: n < min_predictions)" | the share of drifted rating factors is ≥ `drift_share_max` |
 | Prediction drift | as data drift | drift is detected on `predicted_frequency` and `fail_on_prediction_drift` is true |
 | Calibration | at least one prediction in the window has ground truth; it runs on those predictions only; otherwise "skipped (no ground truth yet)" | the live calibration ratio is outside [`calibration_min`, `calibration_max`] |
 | Live deviance | as calibration | live Poisson deviance ÷ reference Poisson deviance > `live_deviance_max_ratio` |
@@ -314,7 +314,7 @@ Airflow 3.4.0 (`apache/airflow:3.4.0-python3.12`, which ships the docker provide
   - The exit code of `dvc repro` is DVC's own (nonzero on failure).
   - `make-drift` is one DVC stage that writes all five drift files, so `dvc repro` keeps them up to date too.
 - **`monitor` DAG:** `monitor` → `retrain_on_drift` → `monitor_failed`.
-  - `monitor` runs `claimfreq monitor` under `timeout -v 30m` and records the container's exit code in XCom (`TrainerOperator`). A run that hangs, for example on an Evidently UI that never answers, exits 124. By then the checks may have run: a hang in the Evidently push drops a failed check's alert and its retraining, and only the task log shows the check results.
+  - `monitor` runs `claimfreq monitor` under `timeout -v 30m` and records the container's exit code in XCom (`TrainerOperator`). A run that hangs exits 124. A hung Evidently UI does not: `monitor` sends the alert before the push and gives up on the push after `publish.PUSH_TIMEOUT_S`, which counts as a failed push, so a failed check still exits 10.
   - `retrain_on_drift` runs only when `monitor` failed. It triggers the `training` DAG (run id `drift__<monitor run id>`, conf `{"triggered_by": "monitor", ...}`) only for exit 10 (a failed check) and only when the `retrain_on_drift` param is true, which is the default. A crash (1), a stub (3), or a timeout (124) never retrains. Retraining only produces a new challenger: promotion stays manual ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The rule is [`dags/retrain_policy.py`](../dags/retrain_policy.py).
   - `monitor_failed` fails whenever `monitor` failed, so the DAG run stays red (the alert) even after a successful trigger. When `monitor` passes, it is skipped and the run succeeds.
   - Limitation: the triggered run trains on the data version the checked-out `dvc.lock` points to. Retraining fixes drift only once that data includes the new traffic (stretch goal "data v2", or a future step that folds `ground_truth` into the training data).

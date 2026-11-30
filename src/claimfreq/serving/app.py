@@ -7,6 +7,7 @@ How it works:
 - At startup the app connects to ``MONITORING_DB_URL`` and creates the log tables.
 - Then it gets a model. Tests pass one to ``create_app``. Otherwise a background thread loads
   ``claim-frequency@champion`` from MLflow, and tries again every 30 seconds until it works.
+  It also refuses a champion whose ``schema_hash`` differs from the code's, and keeps trying.
 - Until a model is loaded, ``/health`` returns 503 ``degraded``, and ``/predict`` and
   ``/model-info`` return 503 ``{"detail": "model not loaded"}``.
 - ``/predict`` writes one ``prediction_log`` row per policy and commits it **before** it

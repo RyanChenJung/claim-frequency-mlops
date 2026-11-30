@@ -38,8 +38,10 @@ PREDICTION_DRIFT = "prediction_drift"
 CALIBRATION = "calibration"
 LIVE_DEVIANCE = "live_deviance"
 
-SKIPPED_TOO_FEW_PREDICTIONS = "skipped (too few predictions)"
-SKIPPED_NO_GROUND_TRUTH = "skipped (no ground truth yet)"
+# The reason a check was skipped. CheckResult.line() adds "skipped (...)" around it, so the
+# log reads "data_drift: skipped (too few predictions: 0 < 200)".
+SKIPPED_TOO_FEW_PREDICTIONS = "too few predictions"
+SKIPPED_NO_GROUND_TRUTH = "no ground truth yet"
 
 
 class Status(StrEnum):
