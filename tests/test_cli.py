@@ -1,4 +1,4 @@
-"""Tests for the CLI contract: command names, stubs, exit codes, and fake-data."""
+"""Tests for the CLI contract: command names, exit codes, and fake-data."""
 
 import subprocess
 import sys
@@ -22,10 +22,7 @@ from claimfreq.contracts.params import SEED_MAX
 from claimfreq.contracts.schema import validate_frame
 from claimfreq.fakes import make_policies
 
-# (argv, owner) for every stubbed command, with its required arguments. When a role implements
-# a command, it removes that command's entries here (docs/contracts.md, Develop against fakes).
-STUBS = []
-# Every command of the CLI contract, stubbed or not.
+# Every command of the CLI contract.
 COMMANDS = {
     "ingest",
     "clean",
@@ -53,14 +50,6 @@ def test_help_lists_every_command(capsys):
     out = capsys.readouterr().out
     for command in COMMANDS:
         assert command in out
-
-
-@pytest.mark.parametrize(("argv", "owner"), STUBS)
-def test_stub_exits_3_and_names_its_owner(argv, owner, capsys):
-    assert main(argv) == EXIT_NOT_IMPLEMENTED
-    err = capsys.readouterr().err
-    assert "not implemented yet" in err
-    assert owner in err
 
 
 @pytest.mark.parametrize(

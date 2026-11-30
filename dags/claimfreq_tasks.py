@@ -65,7 +65,7 @@ def monitoring_secrets() -> dict[str, str]:
 class TrainerOperator(DockerOperator):
     """DockerOperator that records the container's exit code in XCom before failing.
 
-    Downstream tasks need to tell a failed check (10) from a crash (1) or a stub (3), but
+    Downstream tasks need to tell a failed check (10) from a crash (1) or a timeout (124), but
     DockerOperator only puts the code in its exception message. The task still fails as
     before; the code is pushed under ``EXIT_CODE_XCOM_KEY`` first.
     """
@@ -88,9 +88,9 @@ def trainer_task(
 ) -> TrainerOperator:
     """Return a task that runs ``command`` in the trainer image with the contract's wiring.
 
-    A nonzero exit code fails the task: 3 means the command is still a stub, 10 that a check
-    failed, and 1 an unexpected error (docs/contracts.md, CLI). Failed tasks are not retried,
-    and the exit code is kept in XCom (``TrainerOperator``).
+    A nonzero exit code fails the task: 10 means a check failed, and 1 an unexpected error
+    (docs/contracts.md, CLI). Failed tasks are not retried, and the exit code is kept in XCom
+    (``TrainerOperator``).
     """
     return TrainerOperator(
         task_id=task_id,
