@@ -38,7 +38,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    # New DAGs start paused, so stub tasks do not fail every hour before they are implemented.
+    # New DAGs start paused, so a fresh stack runs nothing until you unpause them (README step 4).
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     # Read by the DAG files (dags/claimfreq_tasks.py) to configure the DockerOperator tasks.

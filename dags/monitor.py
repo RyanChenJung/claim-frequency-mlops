@@ -5,8 +5,8 @@ Tasks:
     monitor ──> retrain_on_drift ──> monitor_failed
 
 - ``monitor`` runs `claimfreq monitor` in the trainer image, under `timeout -v 30m`. Exit 10
-  means a check failed (drift or decay detected); exit 1 or 3 means a crash or a stub, and
-  124 a run that hung until the timeout ended it.
+  means a check failed (drift or decay detected); exit 1 means a crash or a failed Evidently
+  push, and 124 a run that hung until the timeout ended it.
 - ``retrain_on_drift`` runs only when ``monitor`` failed. It triggers the ``training`` DAG
   only for exit 10 and only when the ``retrain_on_drift`` param is on; otherwise it is
   skipped. Retraining yields a new challenger; promotion stays manual (ADR-0007).

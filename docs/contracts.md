@@ -246,7 +246,7 @@ Defaults target local development on the host. The compose value is what every c
 
 ### CLI — [`cli.py`](../src/claimfreq/cli.py)
 
-Every command exists with its final name and arguments. `fake-data`, `train`, `register`, and `promote` work today; the others print `not implemented yet — owner: Role X; see docs/contracts.md` and exit 3.
+Every command exists with its final name and arguments, and every command works.
 
 | Command | Owner | Reads → writes | Runs as |
 |---|---|---|---|
@@ -260,7 +260,7 @@ Every command exists with its final name and arguments. `fake-data`, `train`, `r
 | `evaluate-test` | B | champion on `splits/test` → `test_*` metrics | a human, after `promote` |
 | `send-traffic --source {test,<scenario>} [--batch-id ID]` | A | posts to the API in batches of `traffic.batch_size`, then writes `ground_truth` for the scored rows | a developer (see [Runtime](#runtime)) |
 | `monitor [--since ISO] [--until ISO] [--batch-id ID]` | D | `prediction_log` + `ground_truth` + `rejected_request_log` vs the reference dataset → Evidently UI; posts to `ALERT_WEBHOOK_URL` if set | Airflow task |
-| `fake-data --rows N [--seed S] [--id-start ID] [--out PATH]` | contracts | synthetic clean policies, `IDpol` from `--id-start` (default 1) to `--id-start + --rows - 1`, which must not exceed `api.MAX_POLICY_ID` (exit 2) → `DATA_DIR/fake/policies.parquet` by default | works now |
+| `fake-data --rows N [--seed S] [--id-start ID] [--out PATH]` | contracts | synthetic clean policies, `IDpol` from `--id-start` (default 1) to `--id-start + --rows - 1`, which must not exceed `api.MAX_POLICY_ID` (exit 2) → `DATA_DIR/fake/policies.parquet` by default | a developer |
 
 **Exit codes.** Any nonzero code makes Airflow mark the task failed.
 
@@ -269,7 +269,7 @@ Every command exists with its final name and arguments. `fake-data`, `train`, `r
 | 0 | OK |
 | 1 | unexpected error: any unhandled exception. `main()` prints the traceback to stderr. Python's own default for a crash is also 1; also `monitor` when every check that ran passed but the Evidently snapshot could not be pushed (no traceback) |
 | 2 | usage error (argparse) |
-| 3 | not implemented yet |
+| 3 | not implemented yet; no command returns it any more |
 | 10 | check failed (validation or a monitoring test). `main()` turns an uncaught `SchemaError` into 10 and prints its message to stderr, without a traceback |
 
 - **Validation failures.** A command owner may simply let `validate_frame` raise: `main()` reports every violation and exits 10.
@@ -312,9 +312,7 @@ Airflow 3.4.0 (`apache/airflow:3.4.0-python3.12`, which ships the docker provide
   - `evaluate-test` is run by a human after `promote`.
   - The DAG has no data-version argument. It trains on whatever `dvc.lock` the mounted repo has checked out. To train on another data version, check out that git revision and trigger the DAG.
   - The exit code of `dvc repro` is DVC's own (nonzero on failure).
-  - Exit code 3 is visible only for commands a DAG task runs directly (`train`, `register`, `monitor`). Under `dvc repro`, a stub stage appears as DVC's own failure.
   - `make-drift` is one DVC stage that writes all five drift files, so `dvc repro` keeps them up to date too.
-  - **Status.** No task in this DAG is a stub any more: Role A's DVC setup is in (#54, #59), and `register` is in (#47).
 - **`monitor` DAG:** `monitor` → `retrain_on_drift` → `monitor_failed`.
   - `monitor` runs `claimfreq monitor` under `timeout -v 30m` and records the container's exit code in XCom (`TrainerOperator`). A run that hangs exits 124. A hung Evidently UI does not: `monitor` sends the alert before the push and gives up on the push after `publish.PUSH_TIMEOUT_S`, which counts as a failed push, so a failed check still exits 10.
   - `retrain_on_drift` runs only when `monitor` failed. It triggers the `training` DAG (run id `drift__<monitor run id>`, conf `{"triggered_by": "monitor", ...}`) only for exit 10 (a failed check) and only when the `retrain_on_drift` param is true, which is the default. A crash (1), a stub (3), or a timeout (124) never retrains. Retraining only produces a new challenger: promotion stays manual ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The rule is [`dags/retrain_policy.py`](../dags/retrain_policy.py).
@@ -367,8 +365,6 @@ uv run pytest
 uv run claimfreq fake-data --rows 10000
 ```
 
-When you implement a command, remove its entries from `STUBS` in [`tests/test_cli.py`](../tests/test_cli.py) in the same PR, and add tests for the real behavior.
-
 Then, per role:
 
 - **A. Data.** Implement `ingest` first. Download OpenML 41214, strip the quotes from `VehGas`, and select columns by name. Then run `validate_frame(df, "raw")` on the frame as read (its float `IDpol` and `ClaimNb` pass, being whole numbers) and `coerce_frame` before writing `raw/freMTPL2freq.parquet`. Continue with `clean`, `split`, and `make-drift`; the fake policies show what a valid clean frame looks like. `make_policies` produces clean-stage frames only, so A owns any raw-stage fake it needs for testing ingest. A also owns the `drift:` section of `params.yaml`. Last, implement `send-traffic`, which replays your test and drift files through Role D's API; test it against a stub HTTP server until Role D's app lands:
@@ -395,7 +391,7 @@ Then, per role:
   python -c "from claimfreq.contracts import env, logs; e = logs.make_engine(env.get(env.MONITORING_DB_URL)); assert e.dialect.name == 'postgresql', e.url; logs.create_all(e)"
   ```
 
-  It proves the mounts (the file appears under `data/fake/` in the repo on the host), that `MONITORING_DB_URL` reached the container (the assertion fails if it fell back to the SQLite default; SQLAlchemy masks the password in the message), and that Postgres is reachable. A stub's exit code 3 reaches a DAG task only when the task runs the command directly (`train`, `register`, `monitor`); under `dvc repro`, a stub stage shows as DVC's own failure.
+  It proves the mounts (the file appears under `data/fake/` in the repo on the host), that `MONITORING_DB_URL` reached the container (the assertion fails if it fell back to the SQLite default; SQLAlchemy masks the password in the message), and that Postgres is reachable.
 - **D. Serving and monitoring.** Start with the FastAPI app. Build it with `create_app(model=TrueFrequencyModel())`, validate with `PredictRequest`, build the model input with `coerce_features`, and log with `prediction_log_rows` to the default SQLite `MONITORING_DB_URL`. Then implement `monitor` (compare the logs with `make_reference_frame`). Use at least 20,000 fake policies per window: on fewer, the calibration check is dominated by noise and raises false alarms, even on clean traffic and on `portfolio_shift`, which keeps only part of the window. To feed the API before Role A's `send-traffic` lands, post `make_predict_request` bodies from a test.
 
 ## Changing a contract
