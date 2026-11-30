@@ -4,7 +4,7 @@ End-to-end MLOps pipeline that predicts the expected number of motor insurance c
 
 Final project for **ADSP 32021 Machine Learning Operations and Inference Engineering** (University of Chicago, Autumn 2026), Group 2.
 
-> **Status:** platform in place (CI, compose, trainer image, Airflow DAGs); the data, modeling, serving, and monitoring commands are being implemented. Steps in [Run it locally](#run-it-locally) say which issue each pending step waits for.
+> **Status:** every command is implemented. The steps in [Run it locally](#run-it-locally) run the whole pipeline on one machine.
 >
 > - [Project scope](docs/scope.md): what we build, what we don't, roles, and timeline
 > - [Contracts](docs/contracts.md): every handoff between roles, and the [dev setup](docs/contracts.md#dev-setup)
@@ -37,7 +37,7 @@ The architecture diagram is tracked in [#24](https://github.com/RyanChenJung/cla
 
 ## Run it locally
 
-These steps reproduce the whole pipeline on one machine, from a fresh clone. Steps marked **⏳** wait for the issue named next to them; everything else works today.
+These steps reproduce the whole pipeline on one machine, from a fresh clone.
 
 ### 0. Prerequisites
 
@@ -70,6 +70,7 @@ Fill in `.env`. Git ignores it, so never put these values in an issue or PR:
   - `AIRFLOW_FERNET_KEY`: the output of `python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`.
   - `AIRFLOW_JWT_SECRET`: the output of `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`.
 - On Linux only, set `AIRFLOW_UID` to the output of `id -u`.
+- Optional: `ALERT_WEBHOOK_URL`, a Discord webhook URL for the alerts in step 9. Left empty, an alert goes only to the Airflow task log. The Airflow containers read it only when they are created, so if you set or change it after step 4, run `docker compose --profile airflow up -d` again, while no DAG run is in progress.
 
 ### 3. Build the data
 
@@ -106,9 +107,9 @@ docker compose exec airflow-scheduler airflow dags unpause monitor
 
 `unpause` and `pause` print the old `is_paused` value, even when they worked. To see the current state, run `docker compose exec airflow-scheduler airflow dags list` and read its `is_paused` column.
 
-From then on, `monitor` also runs by itself, once right away and then at every full hour, each time on all of the previous hour's traffic. So the batches you send in steps 8 and 9 are checked again at the next full hour, pooled with the rest of that hour's traffic. Like a manual run, a scheduled run that fails a check triggers `training`. Until `monitor` is implemented ([#20](https://github.com/RyanChenJung/claim-frequency-mlops/issues/20)), every one of these runs fails with exit 3.
+From then on, `monitor` also runs by itself, once right away and then at every full hour, each time on all of the previous hour's traffic. So the batches you send in steps 8 and 9 are checked again at the next full hour, pooled with the rest of that hour's traffic. Like a manual run, a scheduled run that fails a check triggers `training`. An hour without traffic logs `no data in window` and passes.
 
-### 5. Train and register ⏳ [#15](https://github.com/RyanChenJung/claim-frequency-mlops/issues/15), [#16](https://github.com/RyanChenJung/claim-frequency-mlops/issues/16)
+### 5. Train and register
 
 ```bash
 docker compose exec airflow-scheduler airflow dags trigger training
@@ -133,7 +134,7 @@ curl -s localhost:8000/model-info               # the first champion reports sem
 
 The API's interactive docs are at <http://localhost:8000/docs>.
 
-### 7. Evaluate on the test set ⏳ [#28](https://github.com/RyanChenJung/claim-frequency-mlops/issues/28)
+### 7. Evaluate on the test set
 
 ```bash
 docker compose run --rm trainer claimfreq evaluate-test
@@ -147,7 +148,9 @@ The API reads the champion's metrics only when it loads the champion, so restart
 docker compose restart api
 ```
 
-### 8. Clean traffic: no alert ⏳ [#20](https://github.com/RyanChenJung/claim-frequency-mlops/issues/20), [#25](https://github.com/RyanChenJung/claim-frequency-mlops/issues/25)
+### 8. Clean traffic: no alert
+
+Do not start `send-traffic` in the last minute before a full hour. A run takes about 10 to 20 s. If it crosses a full hour, its batch is split between two hourly windows, and the scheduled `monitor` run on the smaller part can fail on clean traffic, because the checks are noisy on small windows. That run then triggers `training`.
 
 ```bash
 docker compose run --rm trainer claimfreq send-traffic --source test --batch-id clean-1
@@ -156,7 +159,7 @@ docker compose exec airflow-scheduler airflow dags trigger monitor --conf '{"bat
 
 The `monitor` run should succeed (green in Airflow), and the Evidently UI at <http://localhost:8001> shows the snapshot.
 
-### 9. A drift scenario: the alert fires ⏳ [#30](https://github.com/RyanChenJung/claim-frequency-mlops/issues/30)
+### 9. A drift scenario: the alert fires
 
 ```bash
 docker compose run --rm trainer claimfreq send-traffic --source column_swap --batch-id column_swap-1
@@ -170,13 +173,20 @@ docker compose exec airflow-scheduler airflow dags trigger monitor --conf '{"bat
 
 The other scenarios are `schema_break`, `out_of_bounds`, `portfolio_shift`, and `concept_drift`. [`docs/contracts.md`](docs/contracts.md#what-the-monitor-must-catch) lists which checks each one must trip.
 
+Each of them fails a check too, so each run triggers `training` again. Training runs one at a time, about 6 minutes each, and each run registers one more model version. To check a scenario without retraining, add `"retrain_on_drift": false` to the conf, for example `--conf '{"batch_id": "portfolio_shift-1", "retrain_on_drift": false}'`.
+
 When you are done with the scenarios, and the last `monitor` run has finished, pause `monitor`:
 
 ```bash
 docker compose exec airflow-scheduler airflow dags pause monitor
 ```
 
-Otherwise the scheduled run at the next full hour checks these batches again, pooled with the rest of that hour's traffic ([step 4](#4-start-the-services)). If that run fails too, it triggers `training` a second time: one more challenger, trained on the same data, and, if `ALERT_WEBHOOK_URL` is set, one more Discord message. The pause stays after `docker compose down`, so unpause `monitor` again (step 4) before the next demo.
+Otherwise the scheduled run at the next full hour checks these batches again, pooled with the rest of that hour's traffic ([step 4](#4-start-the-services)). If that run fails too, it triggers `training` a second time: one more challenger, trained on the same data, and, if `ALERT_WEBHOOK_URL` is set, one more Discord message. The pause stays after `docker compose down`.
+
+Before the next demo on the same stack, that is, without `down -v` in between:
+
+- Unpause `monitor` only once the hour after your last batch's hour is over: if your last batch went out at 21:40 UTC, after 23:01 UTC. On unpause, `monitor` checks the previous hour right away (step 4). If you unpause earlier, the run on unpause, or the one at the next full hour, checks your batches again: one more red run, one more `training` run, and, if `ALERT_WEBHOOK_URL` is set, one more Discord message. To check first, run `docker compose exec airflow-scheduler airflow dags details monitor`: it is safe once `next_dagrun_data_interval_start` is at or after the end of your last batch's hour (22:00 UTC in the example). Airflow's hours are in UTC; `date -u` prints the current time in UTC.
+- Use new batch ids, such as `clean-2` and `column_swap-2`, in both the `send-traffic` and the `trigger` commands. `send-traffic` exits 1 on an id that is already in the monitoring logs (`batch_id=clean-1 is already used`). `down -v` (step 10) clears the logs.
 
 ### 10. Stop
 
