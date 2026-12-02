@@ -75,7 +75,7 @@ There is one `docker compose` stack:
 - Pydantic validates types and plausible ranges (for example `DrivAge` 18–100). Invalid requests get HTTP 422.
 - `GET /health` reports readiness: HTTP 200 once the champion is loaded, 503 before, so Docker health checks and `send-traffic` can wait for it. `GET /model-info` reports the served version, its training date, and its metrics.
 - Every request and prediction is written to `prediction_log` in Postgres.
-- Switching models means moving the `champion` alias and restarting the `api` container. It needs no code change and no image rebuild.
+- Switching models means moving the `champion` alias and restarting the `api` container. It needs no code change and no image rebuild, as long as the new champion was trained on the same feature spec as the code in the api image. Otherwise the restarted API refuses it and answers 503 until the champion and the image match again (API section of [`docs/contracts.md`](contracts.md#api--apipy)).
 
 ## Monitoring and alerts
 
