@@ -79,7 +79,7 @@ One row is one **policy**. A policy frame has 12 columns, in this canonical orde
   - The champion is a scikit-learn `Pipeline` with all preprocessing (such as categorical encoding) inside it.
   - `train` logs every candidate's fitted Pipeline with `mlflow.sklearn` using skops serialization, as an MLflow logged model named `MODEL_ARTIFACT_PATH` (`model`) linked to the candidate's child run; its `skops_trusted_types` are listed at log time. `train` and `register` run in separate containers, so `register` registers the best child's logged model (`models:/<model id>`, found in the run's outputs) rather than refitting or logging the model again. The registered version's `run_id` is that child run, which also holds the reference dataset.
   - The model's `requirements.txt` lists only its runtime libraries (scikit-learn, skops, numpy, pandas, pyarrow, plus the `mlflow` pin MLflow adds; plus `lightgbm` or `xgboost` when the final estimator comes from it; never `flaml`), not the whole project.
-  - It is loaded with `mlflow.pyfunc.load_model("models:/claim-frequency@champion")`.
+  - The API resolves `@champion` to a version number and loads that version with `mlflow.pyfunc.load_model("models:/claim-frequency/<version>")`.
   - Its runtime libraries are a subset of {scikit-learn, lightgbm, xgboost}. That is why the `api` dependency group carries all three ([Images](#images)).
   - The pyfunc model receives a features-only frame built with `coerce_features`.
 - **Run tags** (lineage): `git_commit`, `data_hash`, `schema_hash`.
@@ -117,15 +117,17 @@ Training and monitoring use the same code ([ADR-0002](adr/0002-poisson-deviance-
 - `predicted_frequency` is > 0 and finite.
 - `/model-info`: `trained_at` is a timezone-aware datetime, and `metrics` holds finite values only. The API omits any metric whose value is not finite (for example a NaN Gini), because JSON has no NaN.
 - `/health` is a **readiness** check, so the compose healthcheck and `send-traffic` can wait for its HTTP 200.
+- **Logging order.** `/predict` commits its `prediction_log` rows before it returns HTTP 200, so a client can write `ground_truth` for those rows right away. The API never logs in a background task.
 - **422:** FastAPI's default validation body, `{"detail": [{"loc": [...], "msg": "...", "type": "..."}, ...]}`. Every 422 is also logged to `rejected_request_log`.
 - **503:** until the model has loaded, `/predict` and `/model-info` return `{"detail": "model not loaded"}`, and `/health` returns its `degraded` body.
 
-**The app** (Role D's contract; not implemented yet):
+**The app** (Role D's contract):
 
 - **Entry point:** `uvicorn claimfreq.serving.app:app --host 0.0.0.0 --port 8000`, with container port 8000.
 - **Factory:** `create_app(model: FrequencyModel | None = None, model_ref: ModelInfoResponse | None = None)`, so tests inject a model without MLflow.
 - **Dev identity.** With an injected model and no `model_ref`, the app reports name `claim-frequency`, version `"0"`, semver `"0.0.0"`, alias `dev`, and `"dev"` for every lineage field (`run_id`, `schema_hash`, `data_hash`, `git_commit`, `algorithm`); `trained_at` and `metrics` are Role D's choice. `/predict` responses and `prediction_log` rows carry the same name, version, and semver.
 - **Champion loading.** Without an injected model, the app loads `@champion` at startup. If no champion exists yet, it retries every 30 s and stays 503 until it loads one.
+- **Schema check.** If the champion's `schema_hash` tag differs from `schema_hash()` in the app's code, the app does not load it. It stays 503, logs why, and retries every 30 s, so promoting a champion with a matching hash fixes it without a restart.
 - **Switching models.** After `promote`, restart the `api` container ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The first champion is `1.0.0`.
 
 ### Monitoring logs — [`logs.py`](../src/claimfreq/contracts/logs.py)
@@ -185,13 +187,13 @@ Each **drift scenario** (`DriftScenario`) is a corruption of the test split. All
 | Check | Runs when (otherwise it is reported as skipped) | Fails when |
 |---|---|---|
 | Rejection rate | the window has at least one request | rejected requests / all requests > `rejection_rate_max` |
-| Data drift | the window has at least `min_predictions` predictions; otherwise "skipped (too few predictions)" | the share of drifted rating factors is ≥ `drift_share_max` |
+| Data drift | the window has at least `min_predictions` predictions; otherwise "skipped (too few predictions: n < min_predictions)" | the share of drifted rating factors is ≥ `drift_share_max` |
 | Prediction drift | as data drift | drift is detected on `predicted_frequency` and `fail_on_prediction_drift` is true |
 | Calibration | at least one prediction in the window has ground truth; it runs on those predictions only; otherwise "skipped (no ground truth yet)" | the live calibration ratio is outside [`calibration_min`, `calibration_max`] |
 | Live deviance | as calibration | live Poisson deviance ÷ reference Poisson deviance > `live_deviance_max_ratio` |
 
 - **No data** means no row in either `prediction_log` or `rejected_request_log` for the window (and the `--batch-id` filter). `monitor` then logs a `no data in window` line and exits 0.
-- **Exit code.** A skipped check never fails the run. `monitor` exits 10 if any check that ran failed, else 0.
+- **Exit code.** A skipped check never fails the run. `monitor` exits 10 if any check that ran failed. Otherwise it exits 1 if it could not push the Evidently snapshot (it prints the error, without a traceback), and 0 if everything succeeded. A failed alert never changes the exit code, because the alert is only sent when a check failed. When data drift and prediction drift are skipped, no snapshot is pushed.
 - `claimfreq monitor --help` shows the same rules.
 
 Each scenario must fail exactly the checks its row names. Every other check that runs must pass, except one that the row says may also fail, which can go either way:
@@ -244,7 +246,7 @@ Defaults target local development on the host. The compose value is what every c
 
 ### CLI — [`cli.py`](../src/claimfreq/cli.py)
 
-Every command exists with its final name and arguments. `fake-data`, `train`, `register`, and `promote` work today; the others print `not implemented yet — owner: Role X; see docs/contracts.md` and exit 3.
+Every command exists with its final name and arguments, and every command works.
 
 | Command | Owner | Reads → writes | Runs as |
 |---|---|---|---|
@@ -258,23 +260,23 @@ Every command exists with its final name and arguments. `fake-data`, `train`, `r
 | `evaluate-test` | B | champion on `splits/test` → `test_*` metrics | a human, after `promote` |
 | `send-traffic --source {test,<scenario>} [--batch-id ID]` | A | posts to the API in batches of `traffic.batch_size`, then writes `ground_truth` for the scored rows | a developer (see [Runtime](#runtime)) |
 | `monitor [--since ISO] [--until ISO] [--batch-id ID]` | D | `prediction_log` + `ground_truth` + `rejected_request_log` vs the reference dataset → Evidently UI; posts to `ALERT_WEBHOOK_URL` if set | Airflow task |
-| `fake-data --rows N [--seed S] [--id-start ID] [--out PATH]` | contracts | synthetic clean policies, `IDpol` from `--id-start` (default 1) to `--id-start + --rows - 1`, which must not exceed `api.MAX_POLICY_ID` (exit 2) → `DATA_DIR/fake/policies.parquet` by default | works now |
+| `fake-data --rows N [--seed S] [--id-start ID] [--out PATH]` | contracts | synthetic clean policies, `IDpol` from `--id-start` (default 1) to `--id-start + --rows - 1`, which must not exceed `api.MAX_POLICY_ID` (exit 2) → `DATA_DIR/fake/policies.parquet` by default | a developer |
 
 **Exit codes.** Any nonzero code makes Airflow mark the task failed.
 
 | Code | Meaning |
 |---|---|
 | 0 | OK |
-| 1 | unexpected error: any unhandled exception. `main()` prints the traceback to stderr. Python's own default for a crash is also 1 |
+| 1 | unexpected error: any unhandled exception. `main()` prints the traceback to stderr. Python's own default for a crash is also 1; also `monitor` when every check that ran passed but the Evidently snapshot could not be pushed (no traceback) |
 | 2 | usage error (argparse) |
-| 3 | not implemented yet |
+| 3 | not implemented yet; no command returns it any more |
 | 10 | check failed (validation or a monitoring test). `main()` turns an uncaught `SchemaError` into 10 and prints its message to stderr, without a traceback |
 
 - **Validation failures.** A command owner may simply let `validate_frame` raise: `main()` reports every violation and exits 10.
 - **Registry checks.** `register` exits 10 when there is nothing valid to register: no `FINISHED` train run, or no candidate with a `val_<selection_metric>`. If the best run is already a registered version, it registers nothing, re-points `challenger` at it (unless it is the champion), and exits 0. **This check runs first**, so re-running `register` is always a no-op, even after the train split changed. Only for a run not registered yet does it compare the train split's md5 under `DATA_DIR` with the run's `data_hash`, and exit 10 if they differ. `promote --version N` exits 10 when version N does not exist. `evaluate-test` exits 10 when there is no champion, when the champion's `schema_hash` is not the current feature schema's, or when the train split's md5 under `DATA_DIR` is not the champion's `data_hash` (the splits on disk belong to another data version); like `train`, it exits 10 on a test split that breaks the clean schema and 1 when the file is missing.
 - **`send-traffic`** exits 0 when every batch got an HTTP response of 200 or 422, and prints the counts. It can wait for `/health` to return 200 before the first batch. It exits 1 on connection errors, or on 5xx (including 503) after retries.
 - **`batch_id`** identifies one `send-traffic` run and is shared by every HTTP request of that run. When `--batch-id` is omitted, the default is `<source>-<UTC timestamp %Y%m%dT%H%M%SZ>`, for example `portfolio_shift-20261201T153000Z`. `send-traffic` and `monitor` reject a `--batch-id` longer than `api.MAX_BATCH_ID_LENGTH` (64) with exit 2.
-- **`monitor`** exits 10 if any check that ran failed, and 0 otherwise; a skipped check never fails it, and a window without data logs a `no data in window` line and exits 0 ([What the monitor must catch](#what-the-monitor-must-catch)). The window is described under [DAGs](#dags).
+- **`monitor`** exits 10 if any check that ran failed, 1 if every check that ran passed but the Evidently snapshot could not be pushed (no traceback), and 0 otherwise; a skipped check never fails it, and a window without data logs a `no data in window` line and exits 0 ([What the monitor must catch](#what-the-monitor-must-catch)). The window is described under [DAGs](#dags).
 
 ## Runtime
 
@@ -304,18 +306,16 @@ Airflow 3.4.0 (`apache/airflow:3.4.0-python3.12`, which ships the docker provide
   - `private_environment` values are built at run time from the Airflow containers' environment (filled from `.env`). They never appear in the DAG code, the rendered-template view, or the task logs.
 - **Airflow-only settings in `.env`** (only on the machine that runs the full stack): `HOST_REPO_DIR` (the repo's absolute host path; Docker resolves mount sources on the host), `AIRFLOW_FERNET_KEY`, `AIRFLOW_JWT_SECRET`, and on Linux `AIRFLOW_UID`. `.env.example` shows how to generate them.
 - **Docker socket.** Only `airflow-scheduler` mounts `/var/run/docker.sock`, because with `LocalExecutor` the tasks run there. Docker Desktop's socket is readable by the container's root group. On a Linux host the socket belongs to the `docker` group, so add that group id with `group_add` before running Airflow there.
-- **CI** parses `dags/` in the same Airflow image with [`scripts/validate_dags.py`](../scripts/validate_dags.py). It fails on an import error, on a task list that differs from the lists below, on a task with retries, on a `monitor` schedule without data intervals, or on wrong retraining wiring: the trigger rules, and the decision for exit codes 10, 3, and 1, which it exercises with Docker and triggering stubbed.
+- **CI** parses `dags/` in the same Airflow image with [`scripts/validate_dags.py`](../scripts/validate_dags.py). It fails on an import error, on a task list that differs from the lists below, on a task with retries, on a `monitor` schedule without data intervals, on a `monitor` task that does not run under `timeout`, or on wrong retraining wiring: the trigger rules, and the decision for exit codes 10, 3, 1, and 124, which it exercises with Docker and triggering stubbed.
 - **`training` DAG:** `dvc repro` → `train` → `register`, task ids `dvc_repro`, `train`, `register`. Manual trigger only (`schedule=None`).
   - `train` evaluates the candidates on validation (`val_*` metrics); there is no separate evaluate task.
   - `evaluate-test` is run by a human after `promote`.
   - The DAG has no data-version argument. It trains on whatever `dvc.lock` the mounted repo has checked out. To train on another data version, check out that git revision and trigger the DAG.
   - The exit code of `dvc repro` is DVC's own (nonzero on failure).
-  - Exit code 3 is visible only for commands a DAG task runs directly (`train`, `register`, `monitor`). Under `dvc repro`, a stub stage appears as DVC's own failure.
   - `make-drift` is one DVC stage that writes all five drift files, so `dvc repro` keeps them up to date too.
-  - **Dependency for Role C.** The `dvc repro` task needs Role A's `dvc init`, `dvc.yaml`, and `dvc[s3]` in the `trainer` group. Until then, the training DAG can only be wired, not run.
 - **`monitor` DAG:** `monitor` → `retrain_on_drift` → `monitor_failed`.
-  - `monitor` runs `claimfreq monitor` and records the container's exit code in XCom (`TrainerOperator`).
-  - `retrain_on_drift` runs only when `monitor` failed. It triggers the `training` DAG (run id `drift__<monitor run id>`, conf `{"triggered_by": "monitor", ...}`) only for exit 10 (a failed check) and only when the `retrain_on_drift` param is true, which is the default. A crash (1) or a stub (3) never retrains. Retraining only produces a new challenger: promotion stays manual ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The rule is [`dags/retrain_policy.py`](../dags/retrain_policy.py).
+  - `monitor` runs `claimfreq monitor` under `timeout -v 30m` and records the container's exit code in XCom (`TrainerOperator`). A run that hangs exits 124. A hung Evidently UI does not: `monitor` sends the alert before the push and gives up on the push after `publish.PUSH_TIMEOUT_S`, which counts as a failed push, so a failed check still exits 10.
+  - `retrain_on_drift` runs only when `monitor` failed. It triggers the `training` DAG (run id `drift__<monitor run id>`, conf `{"triggered_by": "monitor", ...}`) only for exit 10 (a failed check) and only when the `retrain_on_drift` param is true, which is the default. A crash (1), a stub (3), or a timeout (124) never retrains. Retraining only produces a new challenger: promotion stays manual ([ADR-0007](adr/0007-semver-and-human-promotion.md)). The rule is [`dags/retrain_policy.py`](../dags/retrain_policy.py).
   - `monitor_failed` fails whenever `monitor` failed, so the DAG run stays red (the alert) even after a successful trigger. When `monitor` passes, it is skipped and the run succeeds.
   - Limitation: the triggered run trains on the data version the checked-out `dvc.lock` points to. Retraining fixes drift only once that data includes the new traffic (stretch goal "data v2", or a future step that folds `ground_truth` into the training data).
   - The schedule is hourly, with real data intervals (`CronDataIntervalTimetable`): the 02:00 run covers `[01:00, 02:00)`. A plain `@hourly` in Airflow 3 gives zero-length intervals, so every scheduled run would check an empty window and pass silently; `monitor_window.py` raises on such an interval. The DAG must be unpaused before a CLI trigger: Airflow leaves every run of a paused DAG queued, manual ones included.
@@ -341,10 +341,10 @@ Airflow 3.4.0 (`apache/airflow:3.4.0-python3.12`, which ships the docker provide
   - Both set `UV_PYTHON_PREFERENCE=only-system` ([Runtime](#runtime)) and `UV_PROJECT_ENVIRONMENT=/opt/venv`, so the virtual environment lives outside the bind-mounted repo, and put `/opt/venv/bin` on `PATH`. Every command inside an image is bare `claimfreq <command>`, `python ...`, or `dvc ...`, never `uv run` ([Runtime](#runtime)).
   - The trainer image installs `git` and runs `git config --system --add safe.directory '*'`, so `git rev-parse HEAD` works on the bind-mounted repo, which another user owns. DAG tasks therefore do not pass `GIT_COMMIT`; it stays an override.
   - CI builds whichever Dockerfiles exist.
-- **Which code runs in the trainer container.** The trainer image installs the project in editable mode (uv's default) from `WORKDIR /repo`. Every DockerOperator task and the compose `trainer` service bind-mount the host repo root at `/repo` as the working directory, so the code, `params.yaml`, `dvc.lock`, and `.git` all come from the checked-out revision. Rebuild the image only when dependencies change. The `api` image is self-contained: it copies the source at build time and uses no bind mount.
+- **Which code runs in the trainer container.** The trainer image installs the project in editable mode (uv's default) from `WORKDIR /repo`. Every DockerOperator task and the compose `trainer` service bind-mount the host repo root at `/repo` as the working directory, so the code, `params.yaml`, `dvc.lock`, and `.git` all come from the checked-out revision. Rebuild the image when dependencies or docker/trainer.Dockerfile change. The `api` image is self-contained: it copies the source at build time and uses no bind mount.
 - **The `trainer` service and image.** The image is tagged `claimfreq-trainer:latest`, built with `docker compose --profile tools build trainer`. The compose `trainer` service is in the `tools` profile, so `docker compose up` does not start it; run commands with `docker compose run --rm trainer claimfreq <command>`. It waits for a healthy `postgres`, and sets the compose values of `MLFLOW_TRACKING_URI`, `MONITORING_DB_URL`, `API_URL`, `EVIDENTLY_UI_URL`, and `ALERT_WEBHOOK_URL`.
-- **`.dockerignore`** keeps `.env`, every `.dvc/config.local` (root or nested), `.dvc/tmp/`, `.venv`, `data/`, `*.db`, and `.git` out of every build context, so no secret can be baked into an image.
-- **Compose services.** Role C writes the compose services `postgres`, `mlflow` (published 5001→5000), the Airflow services, `trainer`, and `api` (built from `docker/api.Dockerfile`, published 8000→8000, healthcheck on `/health`). Role D writes the `evidently-ui` service (published 8001→8000, its image version equal to `evidently` in `uv.lock`), and Role C reviews it. Role D also owns `docker/api.Dockerfile` and the Evidently project that `monitor` pushes to.
+- **`.dockerignore`** keeps every `.env`, `*.env.local`, and `.dvc/config.local` (root or nested), `.dvc/tmp/`, `.venv`, `data/`, `*.db`, and `.git` out of every build context, so no secret can be baked into an image.
+- **Compose services.** Role C writes the compose services `postgres`, `mlflow` (published 5001→5000), the Airflow services, `trainer`, and `api` (built from `docker/api.Dockerfile`, published 8000→8000, healthcheck on `/health`; in the `api` profile, so a plain `docker compose up` does not start it, and `docker compose up -d --build api` does). Role D writes the `evidently-ui` service (published 8001→8000, its image version equal to `evidently` in `uv.lock`), and Role C reviews it. Role D also owns `docker/api.Dockerfile` and the Evidently project that `monitor` pushes to.
 - Airflow and its docker provider live only in the Airflow image, outside this `pyproject.toml` ([ADR-0003](adr/0003-airflow-with-docker-operator.md)).
 - **API entry point** and the `create_app` factory: see "The app" under [API](#api--apipy).
 
@@ -364,8 +364,6 @@ uv sync
 uv run pytest
 uv run claimfreq fake-data --rows 10000
 ```
-
-When you implement a command, remove its entries from `STUBS` in [`tests/test_cli.py`](../tests/test_cli.py) in the same PR, and add tests for the real behavior.
 
 Then, per role:
 
@@ -393,7 +391,7 @@ Then, per role:
   python -c "from claimfreq.contracts import env, logs; e = logs.make_engine(env.get(env.MONITORING_DB_URL)); assert e.dialect.name == 'postgresql', e.url; logs.create_all(e)"
   ```
 
-  It proves the mounts (the file appears under `data/fake/` in the repo on the host), that `MONITORING_DB_URL` reached the container (the assertion fails if it fell back to the SQLite default; SQLAlchemy masks the password in the message), and that Postgres is reachable. A stub's exit code 3 reaches a DAG task only when the task runs the command directly (`train`, `register`, `monitor`); under `dvc repro`, a stub stage shows as DVC's own failure. The `dvc repro` task also needs Role A's DVC setup before it can run ([DAGs](#dags)).
+  It proves the mounts (the file appears under `data/fake/` in the repo on the host), that `MONITORING_DB_URL` reached the container (the assertion fails if it fell back to the SQLite default; SQLAlchemy masks the password in the message), and that Postgres is reachable.
 - **D. Serving and monitoring.** Start with the FastAPI app. Build it with `create_app(model=TrueFrequencyModel())`, validate with `PredictRequest`, build the model input with `coerce_features`, and log with `prediction_log_rows` to the default SQLite `MONITORING_DB_URL`. Then implement `monitor` (compare the logs with `make_reference_frame`). Use at least 20,000 fake policies per window: on fewer, the calibration check is dominated by noise and raises false alarms, even on clean traffic and on `portfolio_shift`, which keeps only part of the window. To feed the API before Role A's `send-traffic` lands, post `make_predict_request` bodies from a test.
 
 ## Changing a contract

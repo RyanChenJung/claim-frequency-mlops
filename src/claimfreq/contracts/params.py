@@ -188,7 +188,7 @@ class MonitorParams(_Section):
     """
 
     # Fewest predictions in the window for the data drift and prediction drift checks to run;
-    # with fewer, both are reported as "skipped (too few predictions)".
+    # with fewer, both are reported as "skipped (too few predictions: n < min_predictions)".
     min_predictions: int = Field(default=200, strict=True, ge=1)
     # The data drift check fails when the share of drifted rating factors is >= this value,
     # so 0.2 fails at 2 of the 9 rating factors (about 0.22).

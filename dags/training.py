@@ -4,7 +4,7 @@
   to train on another version, check out that git revision and trigger the DAG.
 - `train` scores every candidate on validation (val_* metrics), so there is no separate
   evaluate task. `promote` and `evaluate-test` are run by a human afterwards.
-- The `dvc repro` exit code is DVC's own; a stub stage shows as a DVC failure, not exit 3.
+- The `dvc repro` exit code is DVC's own.
 """
 
 from __future__ import annotations
