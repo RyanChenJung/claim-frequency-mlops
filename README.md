@@ -71,7 +71,7 @@ flowchart LR
     subgraph serving["Serving and monitoring (D)"]
         api["FastAPI api<br/>/predict /health /model-info"]
         evidently["Evidently UI"]
-        alert["alert: red task,<br/>Discord webhook if set"]
+        alert["alert: red DAG run on any failure,<br/>Discord webhook (if set) when a check fails"]
     end
     postgres[("Postgres (C)<br/>airflow, mlflow, monitoring DBs<br/>prediction_log, rejected_request_log (D)<br/>ground_truth (A)")]
     registry -- "loads @champion at startup" --> api
@@ -85,12 +85,12 @@ flowchart LR
     postgres -- "monitor reads the window" --> image
     registry -- "champion's reference dataset" --> image
     image -- "monitor: snapshots" --> evidently
-    image -- "monitor: exit 1, 3 or 10" --> alert
+    image -- "monitor: any nonzero exit" --> alert
     mdag -. "retrain_on_drift:<br/>exit 10 only" .-> tdag
 ```
 
 - **Data path.** `dvc repro` rebuilds the splits and drift files from OpenML; teammates can `dvc pull` the same versions from DagsHub with a personal token (graders use `dvc repro`, since DagsHub denies anonymous reads, [ADR-0004](docs/adr/0004-dvc-with-dagshub-remote.md)).
-- **Training and registry.** The `training` DAG runs `dvc_repro → train → register`. `register` only produces a `challenger`. Moving `champion` is a human `promote`, after which the API is restarted to serve it. Apart from `make-drift` and `send-traffic`, only `evaluate-test` reads `splits/test`.
+- **Training and registry.** The `training` DAG runs `dvc_repro → train → register`. `register` only produces a `challenger`. Moving `champion` is a human `promote`, after which the API is restarted to serve it. No model choice reads `splits/test`: apart from `make-drift`, `send-traffic`, and the EDA's duplicate shares, only `evaluate-test` reads it.
 - **Serving and monitoring.** The API logs every prediction and every rejected request. `send-traffic` replays a file and then writes its delayed `ground_truth`. The `monitor` DAG compares that window with the champion's reference dataset, pushes snapshots to the Evidently UI, and fails when a check fails. Only on exit 10 does `retrain_on_drift` trigger the `training` DAG, which again ends at a new challenger; `monitor_failed` keeps the run red.
 
 ## Run it locally
