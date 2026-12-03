@@ -244,6 +244,14 @@ def _promote(args: argparse.Namespace) -> int:
         target, previous = result.target, result.previous
         semver = target.tags.get(TAG_SEMVER, "no semver")
         if previous is not None and str(previous.version) == str(target.version):
+            if result.cleared_challenger:
+                # challenger also named the champion (a manual alias, or the retry of a promote
+                # whose alias deletion failed); promote() removed it, so something did change.
+                return (
+                    f"promote: version {target.version} ({semver}) is already the champion; "
+                    "challenger alias cleared. Restart the api container only if it does not "
+                    "serve this version yet."
+                )
             return (
                 f"promote: version {target.version} ({semver}) is already the champion; nothing "
                 "changed. Restart the api container only if it does not serve this version yet."

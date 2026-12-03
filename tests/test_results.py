@@ -73,6 +73,7 @@ def test_output_is_written_and_a_failure_keeps_the_old_file(
     assert main(["train"]) == EXIT_OK
     assert results_main(["--output", str(out)]) == 0
     first = out.read_text()
+    assert out.stat().st_mode & 0o777 == 0o644
     assert first.startswith("# Results")
     # A crash while writing (here: the text cannot be encoded) leaves the old report intact.
     monkeypatch.setattr("claimfreq.results.render", lambda: "# Results \ud800\n")

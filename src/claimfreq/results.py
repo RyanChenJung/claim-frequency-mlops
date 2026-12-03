@@ -112,7 +112,9 @@ def render(params: Params | None = None) -> str:
     client = MlflowClient()
     experiment = client.get_experiment_by_name(MLFLOW_EXPERIMENT_NAME)
     if experiment is None:
-        raise RegistryCheckError(f"no experiment {MLFLOW_EXPERIMENT_NAME!r}; run train first")
+        raise RegistryCheckError(
+            f"no experiment {MLFLOW_EXPERIMENT_NAME!r}; run `claimfreq train` first"
+        )
     parent, _ = latest_finished_parent(client, experiment.experiment_id)
     children = finished_children(client, experiment.experiment_id, parent.info.run_id)
 
@@ -177,6 +179,7 @@ def write_atomically(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
+        os.chmod(tmp, 0o644)  # mkstemp creates the file owner-only (0600)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

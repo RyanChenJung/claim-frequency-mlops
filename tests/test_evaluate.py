@@ -92,6 +92,17 @@ def test_each_rerun_logs_at_the_next_step(workspace, champion):
         assert sorted(m.step for m in history) == [0, 1]
 
 
+def test_one_evaluation_logs_its_three_metrics_at_one_step(workspace, champion):
+    client, version = champion
+    # Uneven histories (e.g. after concurrent runs): the next evaluation still shares one step.
+    gini = f"{MetricPrefix.TEST}{MetricName.GINI}"
+    client.log_metric(version.run_id, gini, 0.1, step=4)
+    evaluate_test()
+    history = client.get_metric_history
+    steps = {key: max(m.step for m in history(version.run_id, key)) for key in TEST_KEYS}
+    assert set(steps.values()) == {5}
+
+
 def test_cli_prints_the_version_and_metrics(workspace, champion, capsys):
     capsys.readouterr()
     assert main(["evaluate-test"]) == EXIT_OK
@@ -117,7 +128,9 @@ def test_refuses_a_champion_of_another_schema(workspace, champion):
     client.set_model_version_tag(REGISTERED_MODEL_NAME, version.version, TAG_SCHEMA_HASH, "old")
     with pytest.raises(RegistryCheckError, match="another feature schema"):
         evaluate_test()
-    assert not TEST_KEYS & set(client.get_run(version.run_id).data.metrics)
+    run = client.get_run(version.run_id)
+    assert not TEST_KEYS & set(run.data.metrics)
+    assert TAG_TEST_DATA_HASH not in run.data.tags
 
 
 def test_refuses_splits_of_another_data_version(workspace, champion, capsys):
@@ -129,7 +142,18 @@ def test_refuses_splits_of_another_data_version(workspace, champion, capsys):
     err = capsys.readouterr().err
     assert version.tags[TAG_DATA_HASH] in err
     assert file_md5(workspace / paths.TRAIN) in err
-    assert not TEST_KEYS & set(client.get_run(version.run_id).data.metrics)
+    run = client.get_run(version.run_id)
+    assert not TEST_KEYS & set(run.data.metrics)
+    assert TAG_TEST_DATA_HASH not in run.data.tags
+
+
+def test_refuses_a_champion_without_a_data_hash(workspace, champion, capsys):
+    client, version = champion
+    client.delete_model_version_tag(REGISTERED_MODEL_NAME, version.version, TAG_DATA_HASH)
+    capsys.readouterr()
+    assert main(["evaluate-test"]) == EXIT_CHECK_FAILED
+    err = capsys.readouterr().err
+    assert "has no data_hash tag" in err and "None" not in err
 
 
 def test_exits_10_on_a_broken_test_split(workspace, champion):
