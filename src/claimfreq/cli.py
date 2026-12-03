@@ -1,18 +1,17 @@
 """CLI contract: every ``claimfreq`` command, with its final name, arguments, and exit codes.
 
 The Airflow DAGs (Role C) and DVC stages (Role A) call these commands inside the ``trainer``
-image, so the command line is the only interface they depend on (ADR-0003). Each command
-already exists with its final arguments. Commands not implemented yet are stubs that exit with
-``EXIT_NOT_IMPLEMENTED`` until their owner replaces the stub with a real implementation, without
-changing the command line; ``tests/test_cli.py`` lists the remaining stubs in ``STUBS``.
+image, so the command line is the only interface they depend on (ADR-0003). Every command is
+implemented, with its final name and arguments.
 
 Exit codes (any nonzero code makes Airflow mark the task failed):
 
 - ``0`` OK.
 - ``1`` unexpected error: any unhandled exception. ``main`` prints the traceback to stderr;
-  Python's own default for a crash is also 1.
+  Python's own default for a crash is also 1; also ``monitor`` when every check that ran
+  passed but the Evidently snapshot could not be pushed (no traceback).
 - ``2`` usage error (argparse's default for bad arguments).
-- ``3`` not implemented yet.
+- ``3`` not implemented yet; no command returns it any more.
 - ``10`` a check failed (data validation or a monitoring test), kept distinct from a crash.
   ``main`` turns an uncaught ``schema.SchemaError`` into 10 and prints its message without a
   traceback, so a command can simply let ``validate_frame`` raise.
@@ -25,6 +24,7 @@ behind ``uv run`` on the host (docs/contracts.md, Runtime).
 import argparse
 import sys
 import traceback
+import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,10 +37,6 @@ EXIT_USAGE = 2
 EXIT_NOT_IMPLEMENTED = 3
 EXIT_CHECK_FAILED = 10
 
-ROLE_DATA = "Role A (Data)"
-ROLE_MODELING = "Role B (Modeling)"
-ROLE_SERVING = "Role D (Serving and monitoring)"
-
 Handler = Callable[[argparse.Namespace], int]
 
 # Which `monitor` checks run, and what a window without data means (docs/contracts.md, What the
@@ -50,29 +46,17 @@ MONITOR_SEMANTICS = (
     "--batch-id filter); monitor logs 'no data in window' and exits 0. Rejection rate runs "
     "whenever the window has at least one request. Data drift and prediction drift run only "
     "with at least monitor.min_predictions predictions; otherwise they are reported as "
-    "'skipped (too few predictions)'. Calibration and live deviance run only on the "
-    "predictions that have ground truth; with none, they are reported as 'skipped (no ground "
-    "truth yet)'. A skipped check never fails the run: exit 10 if any check that ran failed, "
-    "else 0."
+    "'skipped (too few predictions: n < min_predictions)'. Calibration and live deviance run "
+    "only on the predictions that have ground truth; with none, they are reported as 'skipped "
+    "(no ground truth yet)'. A skipped check never fails the run: exit 10 if any check that "
+    "ran failed; otherwise exit 1 if the Evidently push failed, else 0. No snapshot is pushed "
+    "when the drift checks are skipped."
 )
-
-
-def _not_implemented(owner: str) -> Handler:
-    """Return a stub handler that names the command's owner and exits 3."""
-
-    def handler(args: argparse.Namespace) -> int:
-        print(
-            f"{args.command}: not implemented yet — owner: {owner}; see docs/contracts.md",
-            file=sys.stderr,
-        )
-        return EXIT_NOT_IMPLEMENTED
-
-    return handler
 
 
 def _ingest(args: argparse.Namespace) -> int:
     """Download OpenML 41214, check it, and write the raw-stage parquet file."""
-    # Imported here so `--help` and the stubs stay fast and need no pandas or scikit-learn.
+    # Imported here so `--help` stays fast and needs no pandas or scikit-learn.
     from claimfreq.ingest import CountCheckError, ingest
 
     try:
@@ -87,7 +71,7 @@ def _ingest(args: argparse.Namespace) -> int:
 
 def _fake_data(args: argparse.Namespace) -> int:
     """Write schema-valid synthetic clean-stage policies to a parquet file."""
-    # Imported here so `--help` and the stubs stay fast and need no pandas or scikit-learn.
+    # Imported here so `--help` stays fast and needs no pandas or scikit-learn.
     from claimfreq.contracts.api import MAX_POLICY_ID
     from claimfreq.fakes import make_policies
 
@@ -109,7 +93,7 @@ def _fake_data(args: argparse.Namespace) -> int:
 
 def _make_drift(args: argparse.Namespace) -> int:
     """Write all five drift scenario files from the test split, and print their effects."""
-    # Imported here so `--help` and the stubs stay fast and need no pandas.
+    # Imported here so `--help` stays fast and needs no pandas.
     from claimfreq.make_drift import EffectSizeError, make_drift
 
     try:
@@ -127,12 +111,168 @@ def _make_drift(args: argparse.Namespace) -> int:
 
 def _train(args: argparse.Namespace) -> int:
     """Train every candidate and log one parent MLflow run with a child run per candidate."""
-    # Imported here so `--help` and the stubs stay fast and need no mlflow.
+    # Imported here so `--help` stays fast and needs no mlflow.
     from claimfreq.training import train
 
     parent_run_id = train()
     print(f"train: logged candidate set {parent_run_id}")
     return EXIT_OK
+
+
+def _monitor(args: argparse.Namespace) -> int:
+    """Run the five checks on one window of the logs; exit 10 if any check that ran failed.
+
+    Otherwise exit 1 if the Evidently push failed, else 0.
+    """
+    # Imported here so `--help` stays fast and needs no pandas or Evidently.
+    from claimfreq.contracts import env
+    from claimfreq.contracts.logs import create_all, make_engine
+    from claimfreq.contracts.params import load_params
+    from claimfreq.monitoring import publish, reference
+    from claimfreq.monitoring.checks import run_checks
+    from claimfreq.monitoring.window import Window, load_window
+
+    params = load_params().monitor
+    window = Window(since=args.since, until=args.until, batch_id=args.batch_id)
+    engine = make_engine(env.get(env.MONITORING_DB_URL))
+    try:
+        create_all(engine)
+        data = load_window(engine, window)
+    finally:
+        engine.dispose()
+    if data.is_empty:
+        print(f"monitor: no data in window ({window.describe()})")
+        return EXIT_OK
+
+    # Only now, so an empty hourly window needs no champion.
+    reference_frame, champion_version = reference.load_reference(env.get(env.MLFLOW_TRACKING_URI))
+    print(
+        f"monitor: {window.describe()}: {data.n_requests} requests, "
+        f"{len(data.predictions)} predictions, champion version {champion_version}"
+    )
+    report = run_checks(data, reference_frame, params)
+    for check in report.checks:
+        print(f"monitor: {check.line()}")
+
+    # Publishing must not hide a failed check, so its errors are collected, not raised.
+    # The alert goes first: it has its own timeout, so a slow Evidently UI cannot delay it.
+    publish_errors = []
+    if report.failed:
+        names = ", ".join(check.name for check in report.failed)
+        print(f"monitor: failed checks: {names}", file=sys.stderr)
+        webhook_url = env.get(env.ALERT_WEBHOOK_URL)
+        if webhook_url:
+            try:
+                publish.send_alert(webhook_url, publish.alert_message(report.failed, window))
+                print("monitor: sent the alert to ALERT_WEBHOOK_URL")
+            except Exception as error:
+                # The URL is a secret, so the message names the variable, never its value.
+                # The HTTP status code is safe to print; str(error) is not, as it can hold the URL.
+                status = f" {error.code}" if isinstance(error, urllib.error.HTTPError) else ""
+                publish_errors.append(f"could not send the alert: {type(error).__name__}{status}")
+        else:
+            print("monitor: ALERT_WEBHOOK_URL is not set, so the alert goes to this log only")
+
+    if report.snapshot is None:
+        print("monitor: no Evidently snapshot, because the drift checks were skipped")
+    else:
+        try:
+            publish.push_snapshot_with_timeout(
+                env.get(env.EVIDENTLY_UI_URL), report.snapshot, window
+            )
+            print(f"monitor: pushed the snapshot to project {publish.EVIDENTLY_PROJECT!r}")
+        except Exception as error:
+            publish_errors.append(f"could not push the snapshot: {type(error).__name__}: {error}")
+
+    for message in publish_errors:
+        print(f"monitor: {message}", file=sys.stderr)
+    if report.failed:
+        # A failed check wins over a publishing error, so retraining still triggers.
+        return EXIT_CHECK_FAILED
+    return EXIT_ERROR if publish_errors else EXIT_OK
+
+
+def _registry_command(action: Callable[[], str]) -> int:
+    """Run a registry action (``register``, ``promote``, ``evaluate-test``).
+
+    Print its report, or exit 10 on a failed check.
+    """
+    # Imported here so `--help` stays fast and needs no mlflow.
+    from claimfreq.registry import RegistryCheckError
+
+    try:
+        print(action())
+    except RegistryCheckError as error:
+        print(error, file=sys.stderr)
+        return EXIT_CHECK_FAILED
+    return EXIT_OK
+
+
+def _register(args: argparse.Namespace) -> int:
+    """Register the best candidate of the latest train run as challenger; exit 10 if none."""
+
+    def action() -> str:
+        from claimfreq.registry import fallback_message, register
+
+        result = register()
+        lines = []
+        if result.skipped_parents:
+            lines.append(fallback_message(result.skipped_parents, result.candidate_set))
+        if result.already_registered:
+            lines.append(
+                f"register: run {result.run_id} (candidate set {result.candidate_set}) is "
+                f"already version {result.version} ({result.semver}); nothing registered"
+            )
+        else:
+            lines.append(
+                f"register: version {result.version} ({result.semver}, {result.algorithm}) "
+                f"from candidate set {result.candidate_set} is the challenger"
+            )
+        return "\n".join(lines)
+
+    return _registry_command(action)
+
+
+def _promote(args: argparse.Namespace) -> int:
+    """Move the champion alias to ``--version``; exit 10 if that version does not exist."""
+
+    def action() -> str:
+        from claimfreq.contracts.model import TAG_SEMVER
+        from claimfreq.registry import promote
+
+        result = promote(args.version)
+        target, previous = result.target, result.previous
+        semver = target.tags.get(TAG_SEMVER, "no semver")
+        if previous is not None and str(previous.version) == str(target.version):
+            return (
+                f"promote: version {target.version} ({semver}) is already the champion; nothing "
+                "changed. Restart the api container only if it does not serve this version yet."
+            )
+        was = f"version {previous.version}" if previous is not None else "no champion"
+        cleared = "; challenger alias cleared" if result.cleared_challenger else ""
+        return (
+            f"promote: champion is now version {target.version} "
+            f"({semver}); was {was}{cleared}. Restart the api "
+            "container to serve it."
+        )
+
+    return _registry_command(action)
+
+
+def _evaluate_test(args: argparse.Namespace) -> int:
+    """Score the champion on splits/test and log test_* metrics on its run; exit 10 if none."""
+
+    def action() -> str:
+        from claimfreq.evaluation import evaluate_test
+
+        result = evaluate_test()
+        scores = ", ".join(f"{key} {value:.4f}" for key, value in result.metrics.items())
+        return (
+            f"evaluate-test: champion version {result.version} ({result.semver}) on the test "
+            f"split: {scores}; logged on run {result.run_id}"
+        )
+
+    return _registry_command(action)
 
 
 # argparse types raise ArgumentTypeError: for any other error, argparse would print the
@@ -152,7 +292,7 @@ def _positive_int(value: str) -> int:
 
 def _seed(value: str) -> int:
     """argparse type for a seed, in the same range as the ``seed`` fields of params.yaml."""
-    # Imported here, not at the top, so `--help` and the stubs need no pydantic or sklearn.
+    # Imported here, not at the top, so `--help` needs no pydantic or sklearn.
     from claimfreq.contracts.params import SEED_MAX
 
     try:
@@ -166,7 +306,7 @@ def _seed(value: str) -> int:
 
 def _batch_id(value: str) -> str:
     """argparse type for a batch id: at most ``api.MAX_BATCH_ID_LENGTH`` characters."""
-    # Imported here, not at the top, so `--help` and the stubs need no pydantic or pandas.
+    # Imported here, not at the top, so `--help` needs no pydantic or pandas.
     from claimfreq.contracts.api import MAX_BATCH_ID_LENGTH
 
     if len(value) <= MAX_BATCH_ID_LENGTH:
@@ -192,7 +332,7 @@ def _utc_datetime(value: str) -> datetime:
 
 def _clean(args: argparse.Namespace) -> int:
     """Cap ClaimNb and Exposure in the raw file and write the clean-stage file."""
-    # Imported here so `--help` and the stubs stay fast and need no pandas.
+    # Imported here so `--help` stays fast and needs no pandas.
     from claimfreq.clean import clean
 
     out, n_rows, n_clipped = clean()
@@ -203,7 +343,7 @@ def _clean(args: argparse.Namespace) -> int:
 
 def _split(args: argparse.Namespace) -> int:
     """Split the clean-stage file into the train, validation, and test files."""
-    # Imported here so `--help` and the stubs stay fast and need no pandas or scikit-learn.
+    # Imported here so `--help` stays fast and needs no pandas or scikit-learn.
     from claimfreq.split import split
 
     for out, n_rows in split().items():
@@ -213,7 +353,7 @@ def _split(args: argparse.Namespace) -> int:
 
 def _send_traffic(args: argparse.Namespace) -> int:
     """Replay a test or drift file through the API, then write ground truth for scored rows."""
-    # Imported here so `--help` and the stubs stay fast and need no pandas or httpx.
+    # Imported here so `--help` stays fast and needs no pandas or httpx.
     from claimfreq.send_traffic import TrafficError, send_traffic
 
     try:
@@ -280,12 +420,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Register the best candidate of the latest train run by selection_metric with alias "
         "'challenger', its tags, and the reference dataset, and log its comparison with the "
         "'champion'.",
-        _not_implemented(ROLE_MODELING),
+        _register,
     )
     promote = add(
         "promote",
         "Move the 'champion' alias to a registered model version (a human decision).",
-        _not_implemented(ROLE_MODELING),
+        _promote,
     )
     promote.add_argument(
         "--version", type=_positive_int, required=True, metavar="N", help="registry version"
@@ -293,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
     add(
         "evaluate-test",
         "Evaluate the champion on splits/test and log test_* metrics.",
-        _not_implemented(ROLE_MODELING),
+        _evaluate_test,
     )
 
     # Role A (Data) owns send-traffic: it replays Role A's test and drift files through the API.
@@ -322,7 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
         "Compare logged predictions, ground truth, and rejections with the champion's "
         "reference dataset; push results to the Evidently UI; exit 10 if any check that ran "
         "failed and post to ALERT_WEBHOOK_URL if set.",
-        _not_implemented(ROLE_SERVING),
+        _monitor,
         epilog=MONITOR_SEMANTICS,
     )
     monitor.add_argument(
@@ -346,7 +486,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="only the requests of the send-traffic run with this batch_id (default: all runs)",
     )
 
-    # Contracts: works now.
+    # Contracts: synthetic policies for development and tests.
     fake_data = add(
         "fake-data",
         "Write schema-valid synthetic clean-stage policies to a parquet file.",
@@ -387,8 +527,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.handler(args)
     except Exception as error:
-        # Imported here, like the handlers' own imports, so `--help` and the stubs need no
-        # pandas. Whatever raised a SchemaError has already imported the module.
+        # Imported here, like the handlers' own imports, so `--help` needs no pandas.
+        # Whatever raised a SchemaError has already imported the module.
         from claimfreq.contracts.schema import SchemaError
 
         if isinstance(error, SchemaError):

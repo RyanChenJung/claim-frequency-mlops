@@ -4,6 +4,9 @@
 #   cp .env.example .env              # then fill in the required values
 #   docker compose up -d              # postgres and mlflow: enough for development
 #   open http://localhost:5001        # MLflow UI (5000 is macOS AirPlay)
+#   docker compose up -d evidently-ui # Evidently UI, in the "monitoring" profile
+#   open http://localhost:8001        # Evidently UI
+#   docker compose up -d --build api  # adds the API on http://localhost:8000 ("api" profile)
 #
 # Airflow runs only on the demo machine, in the "airflow" profile (it also needs the Airflow
 # keys in .env):
@@ -35,7 +38,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    # New DAGs start paused, so stub tasks do not fail every hour before they are implemented.
+    # New DAGs start paused, so a fresh stack runs nothing until you unpause them (README step 4).
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     # Read by the DAG files (dags/claimfreq_tasks.py) to configure the DockerOperator tasks.
@@ -106,6 +109,27 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # Monitoring dashboard (Role D; docs/contracts.md, Images). `claimfreq monitor` pushes one
+  # Evidently snapshot per run to it, as http://evidently-ui:8000 inside compose. The image
+  # version must equal evidently in uv.lock. Published on 8001, because the API uses 8000.
+  # The "monitoring" profile keeps a plain `docker compose up` from starting it. Naming the
+  # service turns the profile on, so `docker compose up -d evidently-ui` needs no --profile.
+  evidently-ui:
+    profiles: ["monitoring"]
+    image: evidently/evidently-service:0.7.23
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      # The image runs `evidently ui` in /app, which keeps its projects in /app/workspace.
+      - evidently-workspace:/app/workspace
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/version')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
   # One-shot tool, not a long-running service: the "tools" profile keeps `docker compose up`
   # from starting it. Run a command with:
   #   docker compose run --rm trainer claimfreq <command>
@@ -131,6 +155,42 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  # The FastAPI app (docs/contracts.md, API). The "api" profile keeps a plain
+  # `docker compose up` from starting it, so port 8000 stays free for a dev server on the host.
+  # `docker compose up -d --build api` starts it with both of its dependencies;
+  # --build matters, because the image copies the source in at build time. After a code
+  # change, use `docker compose build api && docker compose up -d api`: `up --build` also
+  # rebuilds mlflow's image, and the new image ID makes compose recreate that container.
+  api:
+    profiles: ["api"]
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: claimfreq-api:latest
+    # Compose values from docs/contracts.md (Environment variables).
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MONITORING_DB_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/monitoring
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The app exits at startup when Postgres is unreachable, and one champion lookup against
+    # an unreachable MLflow spends minutes in MLflow's own HTTP retries, so wait for both.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    # /health is a readiness check: HTTP 503 until a champion is loaded, so after the start
+    # period the container shows "unhealthy" until then. Nothing waits on that status. The
+    # image has no curl; urlopen raises on the 503.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
 
   # One-shot: checks the Airflow keys, creates or upgrades the metadata database, then exits.
   # The other Airflow services start only after it succeeds.
@@ -204,3 +264,4 @@ volumes:
   postgres-data:
   mlflow-artifacts:
   airflow-logs:
+  evidently-workspace:
