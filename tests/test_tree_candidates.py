@@ -259,7 +259,8 @@ def test_registry_and_evaluation_do_not_import_flaml():
     # register, promote, and evaluate-test import training for read_split; the api image has
     # no FLAML, so FLAML must load only when the FLAML candidate is fitted.
     code = (
-        "import sys, claimfreq.registry, claimfreq.evaluation, claimfreq.training; "
+        "import sys, claimfreq.registry, claimfreq.evaluation, claimfreq.training, "
+        "claimfreq.cli, claimfreq.results; "
         "print('flaml' in sys.modules)"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)

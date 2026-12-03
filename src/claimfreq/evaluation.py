@@ -66,7 +66,8 @@ def evaluate_test(params: Params | None = None) -> Evaluation:
         RegistryCheckError: if there is no champion, its ``schema_hash`` is not the current
             feature schema's, or the train split's md5 is not its ``data_hash``.
         SchemaError: if the test split breaks the clean-stage schema.
-        FileNotFoundError: if there is no test split under ``DATA_DIR``.
+        FileNotFoundError: if the train or the test split is missing under ``DATA_DIR`` (the
+            train split is read for its md5).
     """
     params = params or load_params()
     mlflow.set_tracking_uri(env.get(env.MLFLOW_TRACKING_URI))
@@ -82,11 +83,17 @@ def evaluate_test(params: Params | None = None) -> Evaluation:
             "schema than the current one; register and promote a model of this schema first"
         )
 
+    champion_hash = champion.tags.get(TAG_DATA_HASH)
+    if champion_hash is None:
+        raise RegistryCheckError(
+            f"evaluate-test: champion version {champion.version} has no {TAG_DATA_HASH} tag, so "
+            "its data version is unknown; promote a version that register created"
+        )
     train_md5 = file_md5(paths.data_path(paths.TRAIN))
-    if champion.tags.get(TAG_DATA_HASH) != train_md5:
+    if champion_hash != train_md5:
         raise RegistryCheckError(
             f"evaluate-test: {paths.TRAIN} under DATA_DIR has md5 {train_md5}, but champion "
-            f"version {champion.version} was trained on {champion.tags.get(TAG_DATA_HASH)}; "
+            f"version {champion.version} was trained on {champion_hash}; "
             "check out the champion's data version (dvc.lock) before evaluating"
         )
 
@@ -98,9 +105,13 @@ def evaluate_test(params: Params | None = None) -> Evaluation:
     predictions = np.asarray(model.predict(schema.coerce_features(X)), dtype=float)
     scores = metrics.with_prefix(metrics.compute_all(y, predictions, w), MetricPrefix.TEST)
 
+    # One step per evaluation, shared by its three metrics: one past the highest step any of
+    # them has, so repeated evaluations stay ordered and together in the metric history.
+    step = 1 + max(
+        (m.step for key in scores for m in client.get_metric_history(champion.run_id, key)),
+        default=-1,
+    )
     for key, value in scores.items():
-        # The next step, so repeated evaluations stay ordered in the metric history.
-        step = len(client.get_metric_history(champion.run_id, key))
         client.log_metric(champion.run_id, key, value, step=step)
     client.set_tag(champion.run_id, TAG_TEST_DATA_HASH, file_md5(test_path))
     return Evaluation(

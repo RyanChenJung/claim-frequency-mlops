@@ -211,6 +211,7 @@ def test_first_register_logs_no_champion_comparison(workspace):
     assert run.data.tags[TAG_CHAMPION_VERSION] == NO_CHAMPION
     assert run.data.tags[TAG_CHAMPION_SEMVER] == NO_CHAMPION
     assert run.data.tags[TAG_BEATS_CHAMPION] == NO_CHAMPION_COMPARISON
+    assert not any(key.startswith(CHAMPION_TAG_PREFIX + MetricPrefix.VAL) for key in run.data.tags)
 
 
 def test_reference_dataset_holds_the_models_predictions(workspace):
@@ -473,12 +474,46 @@ def test_promoting_the_champion_again_changes_nothing(workspace, capsys):
     train()
     register()
     assert main(["promote", "--version", "1"]) == EXIT_OK
+    train(PATCH_PARAMS)
+    register()  # version 2 is the challenger
+    capsys.readouterr()
+    assert main(["promote", "--version", "1"]) == EXIT_OK
+    out = capsys.readouterr().out.strip()
+    assert out == (
+        "promote: version 1 (1.0.0) is already the champion; nothing changed. Restart the api "
+        "container only if it does not serve this version yet."
+    )
+    assert str(_alias(ALIAS_CHAMPION).version) == "1"
+    assert str(_alias(ALIAS_CHALLENGER).version) == "2"  # a challenger elsewhere is kept
+
+
+def test_promoting_the_champion_again_clears_a_challenger_on_it(workspace, capsys):
+    # challenger can name the champion through a manual alias, or after a promote whose
+    # alias deletion failed; promoting again removes it and says so.
+    train()
+    register()
+    promote(1)
+    _client().set_registered_model_alias(REGISTERED_MODEL_NAME, ALIAS_CHALLENGER, "1")
     capsys.readouterr()
     assert main(["promote", "--version", "1"]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "version 1 (1.0.0) is already the champion; nothing changed" in out
-    assert "champion is now" not in out
-    assert str(_alias(ALIAS_CHAMPION).version) == "1"
+    assert "version 1 (1.0.0) is already the champion; challenger alias cleared" in out
+    assert "nothing changed" not in out
+    assert _version("1").aliases == [ALIAS_CHAMPION]
+
+
+def test_cli_promote_to_another_version_names_the_previous_champion(workspace, capsys):
+    train()
+    register()
+    promote(1)
+    train(PATCH_PARAMS)
+    register()
+    capsys.readouterr()
+    assert main(["promote", "--version", "2"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "champion is now version 2 (1.0.1); was version 1; challenger alias cleared" in out
+    assert "already the champion" not in out
+    assert str(_alias(ALIAS_CHAMPION).version) == "2"
 
 
 def test_promote_a_missing_version_exits_10(workspace, capsys):

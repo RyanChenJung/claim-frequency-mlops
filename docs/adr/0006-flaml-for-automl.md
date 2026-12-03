@@ -32,9 +32,9 @@ H2O's modelling covers our needs: it supports a Poisson distribution and `weight
 ## Consequences found in integration (2026-11-21)
 
 - **FLAML results do not repeat across runs**, even with the same data, code, and `training.seed`. With a time budget, FLAML chooses the next learner and when to grow the sample from measured trial times, so machine load changes the search. Six real-data runs picked xgboost, xgb_limitdepth, lgbm, and histgb as the winner; lowering `flaml_max_iter` does not fix it. The data and the fixed candidates (`constant`, `poisson_glm`, `lightgbm`) are deterministic: only the FLAML search moves.
-- **The registry, not retraining, pins a model.** To serve the same model again, promote its registered version; re-running `train` gives a different FLAML candidate.
-- **A retrain on an unchanged `data_hash` can still become `challenger`**, bumped MINOR (another learner won) or PATCH (the same learner won), even when it is worse than the champion. A small `beats_champion=true` margin on the same `data_hash` (for example 0.00035 in deviance) is search noise. Promotion stays a human decision (ADR-0007), and whoever runs `promote` should read the margin with that in mind.
-- **If repeatable search is ever needed:** `time_budget=-1` with a trial cap makes FLAML count trials instead of seconds (about 75 trials matched today's 5 minutes in one test), at the cost of no time limit on a slower machine. We keep the time budget for M2.
+- **The registry, not retraining, pins a model.** To serve the same model again, promote its registered version; re-running `train` can give a different FLAML candidate (when the trial cap binds, a search can repeat).
+- **A retrain on an unchanged `data_hash` can still become `challenger`**, bumped MINOR (any `algorithm` change, such as another FLAML learner winning, or `lightgbm` against `flaml:lgbm`) or PATCH (the same learner won), even when it is worse than the champion. A small `beats_champion=true` margin on the same `data_hash` (for example 0.00035 in deviance) is search noise. Promotion stays a human decision (ADR-0007), and whoever runs `promote` should read the margin with that in mind.
+- **If repeatable search is ever needed:** `time_budget=-1` with a trial cap makes FLAML count trials instead of seconds (about 75 trials matched today's 5 minutes in one test), at the cost of no time limit on a slower machine. It would also need a `params.py` change, since `flaml_time_budget_s` must be positive today. We keep the time budget for M2.
 
 ## Slide-ready text
 
