@@ -35,7 +35,7 @@ What each of us says in the class presentation on 12/07, and how each speaker ha
 1. **The demo video.** Do we play part of it during f (Yingqi suggested the Airflow and Discord parts, about 0:30), or keep it only in the submitted deck? Yingqi asked Mark on #36. The times below leave the video out; if we play it, Yingqi's block has to shrink to fit it.
 2. **Slide a2.** XiLin's drift scenarios move from f to a new slide a2, so she presents them in her own block. If XiLin and Yingqi would rather keep them only on f, Yingqi presents them there instead, and XiLin's block is the title, a, and her challenge. Without a2, d backup becomes slide 5, so its notes would say "type 5".
 3. **Who clicks.** The speaker changes three times, so each of us can take the clicker for our own block.
-4. **Time.** The text below takes about 8:19 for an 8:00 budget. Headings flag every block and slide over its budget.
+4. **Time.** The text below takes about 8:18 for an 8:00 budget. Headings flag every block and slide over its budget.
 
 ---
 
@@ -103,15 +103,15 @@ On screen: validation Poisson deviance of the four candidates (constant 0.6225, 
 
 ## 3. Ryan · c, e1 · 4:00–5:50
 
-**Budget 1:50** · now about 1:54 (0:04 over)
+**Budget 1:50** · now about 1:53 (0:03 over)
 
 ### c · System architecture
 
-**Budget 1:10** · Ryan's speaker notes in the deck · now about 1:06
+**Budget 1:10** · Ryan's speaker notes in the deck, without the owners' names · now about 1:05
 
 On screen: the training pipeline on top (DVC, train, register in the Airflow training DAG, MLflow, a person promotes the champion); serving and monitoring below (traffic replay, the API, Postgres, the monitor DAG, Evidently, Discord). Letters show who built each part.
 
-> About 1:10. I'm Ryan, and I built the shared platform: the contracts between our four parts, the compose stack, both Airflow DAGs, and CI. The letters show who built each box. Top row: the training DAG runs XiLin's DVC stages, which re-run only what changed, then Mark's train and register, all in one trainer image. Register only proposes a challenger; a person promotes it, because this model sets premiums. Bottom row, from the right: XiLin's traffic replay sends policies to Yingqi's API, which serves the champion and logs every prediction and every rejection to Postgres; the true claims follow. Every hour, the monitor DAG runs Yingqi's five checks against the champion's reference data, updates Evidently, and alerts Discord when one fails. A failed check also starts a retrain, on the same data for now, and that again stops at a challenger, never straight to production.
+> About 1:10. I'm Ryan, and I built the shared platform: the contracts between our four parts, the compose stack, both Airflow DAGs, and CI. The letters show who built each box. Top row: the training DAG runs the DVC stages, which re-run only what changed, then train and register, all in one trainer image. Register only proposes a challenger; a person promotes it, because this model sets premiums. Bottom row, from the right: the traffic replay sends policies to the API, which serves the champion and logs every prediction and every rejection to Postgres; the true claims follow. Every hour, the monitor DAG runs five checks against the champion's reference data, updates Evidently, and alerts Discord when one fails. A failed check also starts a retrain, on the same data for now, and that again stops at a challenger, never straight to production.
 
 <details>
 <summary>Ryan's backup answers for questions</summary>
