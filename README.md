@@ -99,8 +99,11 @@ These steps reproduce the whole pipeline on one machine, from a fresh clone.
 
 ### 0. Prerequisites
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), with at least **8 GB** of memory in its settings. The full stack (Postgres, MLflow, Airflow, the API, and the Evidently UI) uses about 2.5 GB, plus 1–2 GB for the trainer container while `train` runs.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) **0.13.9 or newer within 0.13**. An older uv stops with a version error; `uv self update` fixes it. uv installs Python 3.12 itself.
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), with at least **8 GB** of memory in its settings, or another Docker engine with 8 GB, such as [Colima](https://github.com/abiosoft/colima) (`colima start --cpu 4 --memory 8`). The full stack (Postgres, MLflow, Airflow, the API, and the Evidently UI) uses about 2.5 GB, plus 1–2 GB for the trainer container while `train` runs. Colima was tested only partway through step 4 ([#32](https://github.com/RyanChenJung/claim-frequency-mlops/issues/32)): Postgres, MLflow, and the trainer build. Airflow, the Evidently UI, and the API have not run on it.
+- At least **20 GB** of free disk. On Docker Desktop, the stack's images alone take about 12.5 GB, and building them adds build cache.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) **0.13.9 or newer within 0.13**. uv installs Python 3.12 itself. Another uv version stops with a `Required uv version` error:
+  - With uv's standalone installer, run `uv self update 0.13.9`. This also downgrades a newer uv.
+  - If uv came from a package manager such as Homebrew, `uv self update` refuses. Upgrade it with that package manager, for example `brew upgrade uv` (Homebrew had 0.13.12 on 2026-12-03). If uv still stops, write `uvx uv@0.13.9` in place of `uv` in every command, for example `uvx uv@0.13.9 sync`.
 - git. On macOS, also `brew install libomp` (LightGBM and XGBoost need it).
 
 ### 1. Clone and check
@@ -122,7 +125,7 @@ cp .env.example .env
 
 Fill in `.env`. Git ignores it, so never put these values in an issue or PR:
 
-- `POSTGRES_PASSWORD`: any value of letters and digits.
+- `POSTGRES_PASSWORD`: any value of letters and digits. If another clone on this machine has already run the stack, copy its value: all clones share one Postgres volume (step 10).
 - For Airflow:
   - `HOST_REPO_DIR`: this folder's absolute path (the output of `pwd`).
   - `AIRFLOW_FERNET_KEY`: the output of `python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`.
@@ -200,13 +203,21 @@ The API's interactive docs are at <http://localhost:8000/docs>.
 docker compose run --rm trainer claimfreq evaluate-test
 ```
 
-This logs `test_*` metrics on the champion's run. The test set is used only here, and as clean traffic in the next step.
+This logs `test_*` metrics on the champion's run. The test set is used only here, and as clean traffic in the next step. `evaluate-test` needs the data the champion was trained on: if the train split under `data/` is not that data (its md5 is not the champion's `data_hash`), it exits 10.
 
 The API reads the champion's metrics only when it loads the champion, so restart it to see the `test_*` metrics in `/model-info`:
 
 ```bash
 docker compose restart api
 ```
+
+To write the results table, [`docs/results.md`](docs/results.md), from MLflow:
+
+```bash
+uv run python -m claimfreq.results --output docs/results.md
+```
+
+It lists the candidates of the latest finished `train` run, and the champion's validation and test metrics. It replaces the committed table, so `git diff docs/results.md` shows how your run differs from ours. Run it before step 9. After step 9, the drift retrain is the latest `train` run, so the table lists its candidates and adds a note that the champion comes from another candidate set.
 
 ### 8. Clean traffic: no alert
 
@@ -259,14 +270,16 @@ docker compose --profile airflow --profile monitoring --profile api down -v    #
 
 Name all three profiles: `down` leaves running the services of any profile you do not name, so without `--profile api` the API keeps running.
 
+The compose file fixes the project name to `claim-frequency-mlops`, because the Airflow tasks join its network, `claim-frequency-mlops_default`, by name. So all clones on one machine share one set of containers and volumes, and `down -v` from any of them deletes the data in those volumes.
+
 ### Troubleshooting
 
 - **`no configuration file provided`**: run compose from the repo root, or add `--project-directory <repo>`.
 - **`Set AIRFLOW_FERNET_KEY, AIRFLOW_JWT_SECRET, and HOST_REPO_DIR in .env`**: `airflow-init` checks these before Airflow starts. See step 2.
 - **Port 5000 is taken on macOS**: that is the AirPlay Receiver, which is why MLflow is published on 5001.
 - **`api` stays unhealthy, or the wait loop in step 6 never ends**: the API tries to load the champion every 30 s, and each `Could not load the champion (...)` line in `docker compose logs --tail 20 api` says why. `model version N has schema_hash X, but the code's is Y` means the champion was trained on a different feature spec (the rating factors' names, order, dtypes, bounds, or categories) than the code in the api image, which keeps the source from its last build (step 4). Rebuild the api image first: `docker compose build api && docker compose up -d api`. That fixes a stale image, for example after a `git pull` that changed `src/claimfreq/contracts/schema.py`. If the new lines still show a mismatch, fix the champion instead: promote a version whose `schema_hash` tag in MLflow equals the code's, such as the previous champion (`promote` printed it as `was version M`), or train and promote a new one (steps 5 and 6). The API picks it up at its next attempt, without a restart.
-- **uv `required-version` error**: run `uv self update`.
-- **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`**: Postgres sets the password only on the first start of an empty volume. Put the old value back, or start fresh with `docker compose --profile airflow --profile monitoring --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, the prediction logs, and the Evidently dashboard history, but not `data/`.
+- **`Required uv version ... does not match the running version`**: see the uv item in [Prerequisites](#0-prerequisites).
+- **`password authentication failed` in `docker compose logs mlflow` after you change `POSTGRES_PASSWORD`, or in a second clone**: Postgres sets the password only on the first start of an empty volume, and all clones on this machine share that volume (step 10). Put back the value the volume was created with; in a second clone, that is the first clone's value. Or start fresh with `docker compose --profile airflow --profile monitoring --profile api down -v`. That deletes every MLflow run and model version, the Airflow history, the prediction logs, and the Evidently dashboard history, for every clone on this machine, but not `data/`.
 - **Airflow tasks fail with `permission denied` on `/var/run/docker.sock` (Linux)**: the socket belongs to the `docker` group. Add that group id to `airflow-scheduler` with `group_add` in `docker-compose.yml`.
 - **A task fails with exit code 10, 1, or 124**: exit 10 means a check failed, and exit 1 an unexpected error ([contracts: exit codes](docs/contracts.md#cli--clipy)). Exit 124 means a `monitor` run hung until its 30-minute `timeout` ended it; the task log shows how far it got. Trigger `monitor` again once the stack answers. A hung Evidently UI does not cause a 124: `monitor` sends any alert first, gives up on the push after 60 s (`could not push the snapshot: TimeoutError` in the log), and exits 10 if a check failed, else 1. Only that run's point is then missing from the dashboard.
 
@@ -282,14 +295,14 @@ Each member wrote their own row ([#37](https://github.com/RyanChenJung/claim-fre
 |---|---|---|---|
 | @lx977 | A. Data | `ingest`: OpenML 41214 to the raw parquet, with schema and count checks. `clean` (target caps) and `split` (seeded 70/10/20, stratified on claimants). `make-drift`: the five drift scenarios, with their minimum-effect checks. DVC init and the DagsHub remote, the DVC pipeline and `dvc.lock`. `send-traffic`: replays a split or drift file through the API and writes `ground_truth`. The EDA script (`scripts/eda.py`, `docs/eda/`) and the datasheet (`docs/datasheet.md`). Role A reviews of contract changes (#58, #71) | #8, #9, #10, #11, #12, #19, #29 (PRs #48, #53, #54, #55, #59, #60, #61) |
 | @MarSmallK | B. Modeling | `train`: constant baseline, banded Poisson GLM, LightGBM, and a FLAML AutoML search over four Poisson tree learners, logged as nested MLflow runs with git, data and schema lineage. `register` / `promote`: selection by `val_poisson_deviance`, semver (ADR-0007), `challenger` / `champion` aliases, the champion comparison, and the reference dataset. `evaluate-test` and the generated results table (`docs/results.md`). Architecture diagram, PR template. The fresh-clone reproduction test of the README (#32). Slide deck owner, with slides b and d | #14, #15, #16, #24, #28, #32, #38 (PRs #43, #47, #49, #50, #51, #52, #73, #80) |
-| @RyanChenJung | C. Platform | Scope, ADR-0001 to ADR-0008, glossary, and the issue breakdown into milestones M0 to M4. M0 contracts: `docs/contracts.md`, `src/claimfreq/contracts/`, fakes, shared metrics, and the CLI skeleton with `fake-data`. Contract changes #58 (concept drift also fails live deviance) and #71 (the rule for the API's schema check). CI (lint, format, tests, DAG validation, `requirements.txt` freshness, image builds), branch protection, the DagsHub repository with write access for the team, and the Discord alert channel. `docker compose` stack: Postgres, MLflow 3.18, the trainer image, Airflow 3.4, and the `api` compose service. The `training` and `monitor` DAGs, with retraining on drift. Stack fixes: reconnecting after a Postgres restart (#69), the stack's idle memory from about 4.1 GiB to about 2.4 GiB (#70), and a 30-minute timeout for a hung `monitor` run (#72). README run instructions, integration dry runs, and the M2 end-to-end run with the slide e screenshots. `docs/challenges.md`. Reviews of the other members' PRs (#43, #47 to #55, #59 to #66, #73, #75, #77, #79) | #5, #6, #7, #21, #22, #23, #26, #27, #34 (PRs #1, #2, #3, #39, #40, #41, #42, #44, #45, #46, #56, #57, #58, #67, #68, #69, #70, #71, #72, #76, #78) |
+| @RyanChenJung | C. Platform | Scope, ADR-0001 to ADR-0008, glossary, and the issue breakdown into milestones M0 to M4. M0 contracts: `docs/contracts.md`, `src/claimfreq/contracts/`, fakes, shared metrics, and the CLI skeleton with `fake-data`. Contract changes #58 (concept drift also fails live deviance) and #71 (the rule for the API's schema check). CI (lint, format, tests, DAG validation, `requirements.txt` freshness, image builds), branch protection, the DagsHub repository with write access for the team, and the Discord alert channel. `docker compose` stack: Postgres, MLflow 3.18, the trainer image, Airflow 3.4, and the `api` compose service. The `training` and `monitor` DAGs, with retraining on drift. Stack fixes: reconnecting after a Postgres restart (#69), the stack's idle memory from about 4.1 GiB to about 2.4 GiB (#70), and a 30-minute timeout for a hung `monitor` run (#72). README run instructions, integration dry runs, and the M2 end-to-end run with the slide e screenshots. `docs/challenges.md`. Reviews of the other members' PRs (#43, #47 to #55, #59 to #66, #73, #75, #77, #79, #80) | #5, #6, #7, #21, #22, #23, #26, #27, #34 (PRs #1, #2, #3, #39, #40, #41, #42, #44, #45, #46, #56, #57, #58, #67, #68, #69, #70, #71, #72, #76, #78, #81, #82) |
 | @cyq01 | D. Serving and monitoring | FastAPI app (`/predict`, `/health`, `/model-info`) with Pydantic validation. It logs every prediction and every rejected request to Postgres, and loads the champion from MLflow, with retries and a schema check. The API Docker image. `claimfreq monitor`: five checks (rejection rate, data drift, prediction drift, calibration, live deviance) on a time window or a batch, with exit codes for Airflow. The Evidently UI service, with snapshots and drift trend charts. Discord alerts. A check that each drift scenario fails exactly its expected checks, and a full compose run with screenshots for slide f. Memory check of the full stack for the demo. Role D reviews (#68, #69, #71, #72, #73, #76, #78) | #17, #18, #20, #25, #30, #31 (PRs #62, #63, #64, #65, #66, #75, #77, #79) |
 
 ## AI assistance
 
 The course asks every submission to list its assisting sources, with the product name and version of any AI tool. Each team member lists their own:
 
-- **RyanChenJung (C. Platform)**: Claude desktop app 5.11492.5 to 6.28899.6 (Anthropic), Code tab, with Claude Code 2.1.325 to 2.1.330 and the model Claude Opus 5.5 (`claude-opus-5-5`). Used to draft code, tests, docs, PR descriptions, and reviews, and to run checks and the compose stack. Some research, drafts, reviews, and checks ran in subagents, and one subagent ran on Claude Haiku 5.5 (`claude-haiku-5-5`). Ryan read and approved each change before it was committed or posted. Commits it helped write carry a `Co-Authored-By: Claude Opus 5.5` trailer.
+- **RyanChenJung (C. Platform)**: Claude desktop app 5.11492.5 to 18.19841.1 (Anthropic), Code tab, with Claude Code 2.1.325 to 2.1.334 and the model Claude Opus 5.5 (`claude-opus-5-5`). Used to draft code, tests, docs, PR descriptions, and reviews, and to run checks and the compose stack. Some research, drafts, reviews, and checks ran in subagents, and one subagent ran on Claude Haiku 5.5 (`claude-haiku-5-5`). Ryan read and approved each change before it was committed or posted. Commits it helped write carry a `Co-Authored-By: Claude Opus 5.5` trailer.
 - **lx977 (A. Data)**: Claude desktop app 7.37095.0 (Anthropic) in Cowork mode, with the model Claude Opus 5.5 (`claude-opus-5-5`), in several chats. Used to draft code, tests, docs, PR descriptions, and review replies, to check plans and reviews against the code, and to run checks in a sandbox. lx977 ran every command, read each change, and made every commit, push, and merge herself.
 - **MarSmallK (B. Modeling)**: Claude desktop app 6.28899.6 (Anthropic), Code tab, with Claude Code and the model Claude Opus 5.5 (`claude-opus-5-5`). Used to write Role B's code, tests, and docs (`train`, `register`, `promote`, `evaluate-test`, the results table, the architecture diagram, the PR template, slides b and d), to answer reviews, and to run the real-data training and the checks. Some checks ran in subagents. MarSmallK directed the work and decided what to open and merge. Commits it helped write carry a `Co-Authored-By: Claude Opus 5.5` trailer.
 - **cyq01 (D. Serving and monitoring)**: Claude desktop app 6.28899.6 (Anthropic), Code tab, with Claude Code 2.1.328 to 2.1.330 and the model Claude Opus 5.5 (`claude-opus-5-5`). Used to draft code, tests, docs, PR descriptions, and reviews, and to run checks and the compose stack. cyq01 read and approved each change before it was committed, pushed, posted, or merged. Commits it helped write carry a `Co-Authored-By: Claude Opus 5.5` trailer.
