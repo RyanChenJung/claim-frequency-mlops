@@ -7,7 +7,7 @@ What each of us says in the class presentation on 12/07, and how each speaker ha
 ## How to use this file
 
 - **This file is the source for what we say.** Change your own sections here, in this PR or a later one. After the 12/05 rehearsal, each speaker pastes their final sections into their slides' speaker notes, so the presenter view shows them.
-- **Draft** marks text someone else wrote from your slide and the repo; right now that's every spoken line. Change anything you'd say differently; you know your part best.
+- **Draft** marks text someone else wrote from your slide and the repo; right now that's every spoken line except Ryan's, which he rewrote himself. Change anything you'd say differently; you know your part best.
 - **Plain English.** The spoken lines are short sentences for a room that hears them once. The details stay on the slides (each On screen line says what's there) and in the backup answers. The longer first version is in this PR's earlier commits; XiLin's and Ryan's deck notes still have it until we paste in the final lines.
 - **Hand-off** is the last line of a block, said by the speaker who is finishing, and it counts in their time. It tells the room who speaks next and about what. The next speaker starts straight away.
 - **Times** assume about 130 words a minute and count numbers, hyphenated words and names like column_swap as they are said: 0.572 is five words, 19-year-old three, and column_swap two. Each block and each slide gives its budget and the time its text takes now, hand-off included.
@@ -51,7 +51,7 @@ Each block answers one question, and its hand-off asks the next one:
 1. **The demo video.** Do we play part of it during f (Yingqi suggested the Airflow and Discord parts, about 0:30), or keep it only in the submitted deck? Yingqi asked Mark on #36. The times below leave the video out; if we play it, Yingqi's block has to shrink to fit it.
 2. **Slide a2.** XiLin's drift scenarios move from f to a new slide a2, so she presents them in her own block. If XiLin and Yingqi would rather keep them only on f, Yingqi presents them there instead, and XiLin's block is the title, a, and her challenge. Without a2, d backup becomes slide 5, so its notes would say "type 5".
 3. **Who clicks.** The speaker changes three times, so each of us can take the clicker for our own block.
-4. **Time.** The text below takes about 7:59 for an 8:00 budget. Headings flag every block and slide over its budget.
+4. **Time.** The text below takes about 8:33 at 130 words a minute for an 8:00 budget. Ryan's block is longer on paper because he speaks faster than that: at his measured pace it takes about 1:51 of its 1:50. Headings flag every block and slide over its budget at 130 words a minute.
 
 ---
 
@@ -121,19 +121,21 @@ On screen: validation Poisson deviance of the four candidates (constant 0.6225, 
 
 ## 3. Ryan · c, e1 · 4:00–5:50
 
-**Budget 1:50** · now about 1:49
+**Budget 1:50** · now about 2:23 at 130 words a minute; about 1:51 at Ryan's own pace (he read the previous version, timed here at 1:49, in 1:25)
 
 ### c · System architecture
 
-**Budget 1:05** · Draft · now about 1:05
+**Budget 1:05** · Ryan · now about 1:26 (about 1:07 at Ryan's pace)
 
 On screen: the training pipeline on top (DVC, train, register in the Airflow training DAG, MLflow, a person promotes the champion); serving and monitoring below (traffic replay, the API, Postgres, the monitor DAG, Evidently, Discord). Letters show who built each part.
 
-> I'm Ryan, and I built the shared platform: the Docker Compose setup, both Airflow pipelines, CI, and the contracts, which say what each part hands the next. The letters show who built each box.
+> I'm Ryan, and I built the platform that runs everyone's work: the Docker setup, our two Airflow pipelines, the CI checks, and the contracts between our parts. The letters show who built each box.
 
-> Think of a factory and a shop. The top row is the factory: Airflow runs the DVC data steps, redoing only what changed, then trains and registers a model. But the factory only proposes a challenger. A person approves it, because this model sets real prices.
+> Each row is one Airflow pipeline. Airflow is a scheduler: it runs a list of steps in order, on a schedule.
 
-> The bottom row is the shop. Quote requests, like that 19-year-old's, hit the API, which answers with the champion and logs everything to Postgres. Every hour, the monitor checks the last hour, updates Evidently, and alerts Discord if anything fails. A failure also starts a retrain, on the same data for now, which again stops at a challenger.
+> The top row makes the model. DVC gets the data ready, and skips that step if nothing changed. Then we train four candidates, and the best one is saved in MLflow as the challenger. It doesn't go live by itself. A person has to approve it before it becomes champion, because it sets real prices.
+
+> The bottom row is the live side. Traffic replay plays our customers, like that 19-year-old asking for a quote. The API answers with the champion, and saves every prediction in Postgres. The real claims get saved there too. Every hour, the monitor checks the last hour. If a check fails, we get a Discord alert, and it retrains. That gives us a new challenger, and again, it waits for a person to approve it.
 
 <details>
 <summary>Ryan's backup answers for questions</summary>
@@ -146,17 +148,17 @@ If asked about delayed claims: in the replay, the claims are written seconds aft
 
 ### e1 · Deployment, then Ryan's challenge
 
-**Budget 0:45** · Draft · now about 0:45
+**Budget 0:45** · Ryan · now about 0:57 (about 0:44 at Ryan's pace)
 
-On screen: `docker compose ps` with the seven long-running services, the API in orange; the end-to-end run: 135,603 clean test policies in 1,357 requests, all HTTP 200; how a model goes live.
+On screen, after Ryan's edit: the title "Everything runs in containers, including the API"; `docker compose ps` with the seven long-running services, the api row highlighted; the full test run: 135,603 clean test policies in 1,357 requests, all answered; how a model goes live, with a sample prediction of 0.321 claims a year; a small box with Ryan's challenge.
 
-> Yingqi built the API; I added it to Compose as one more container. At startup it loads the registry's champion, so going live is two steps: promote, then restart. In my end-to-end run, all 135,603 clean test policies got a prediction.
+> Here, everything runs in containers, including the API, in the highlighted row. Yingqi built the API; I added it to the stack. To put a new model live, a person approves it, and we restart the API. In our full test run, all 135,603 test policies got an answer.
 
-**Ryan's challenge (draft):**
+**Ryan's challenge:**
 
-> One challenge: Airflow 3's hourly schedule gave our monitor zero-minute windows, like 1:00 to 1:00. No data, so it would have passed silently, forever. A full-hour window and a CI check fixed it.
+> My biggest challenge was the monitor. Each hourly run should check the past hour. But in Airflow 3, each run checked zero minutes, like 1:00 to 1:00. So it never saw any data, and it always passed, even if the model was broken. We fixed it to check the full hour, and added a CI test.
 
-**Hand-off to Yingqi (draft):** "So once it's live, how do we know it still works? Yingqi."
+**Hand-off to Yingqi:** "So it's live. How do we know it still works? Yingqi."
 
 <details>
 <summary>Ryan's backup answers for questions</summary>
