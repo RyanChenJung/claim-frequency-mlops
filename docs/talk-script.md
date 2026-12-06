@@ -1,43 +1,67 @@
 # Talk script
 
-What each of us says in the class presentation on 12/07, slide by slide, and how each speaker hands over to the next. The talk is 8:00, plus 2:00 for questions (#36). The slides are in the shared deck linked from #36.
+What each of us says in the class presentation on 12/07, and how each speaker hands over to the next. The talk is 8:00, plus 2:00 for questions (#36). The slides are in the shared deck linked from #36.
+
+**Each of us speaks once,** in one block: XiLin, then Mark, then Ryan, then Yingqi. The speaker changes three times, each time with a new slide. Each block ends with its speaker's challenge, then a hand-off to the next speaker.
 
 ## How to use this file
 
 - **This file is the source for what we say.** Change your own sections here, in this PR or a later one. After the 12/05 rehearsal, each speaker pastes their final sections into their slides' speaker notes, so the presenter view shows them.
-- **Draft** marks a section someone else wrote from your slide and the repo. Change anything you'd say differently; you know your part best. Sections taken from the deck's speaker notes say whose notes they are.
-- **Hand-off** is the last line of a section, said by the speaker who is finishing, and it counts in their time. It tells the room who speaks next and about what. The next speaker starts their slide straight away.
-- **Times** assume about 130 words a minute and count numbers as they are said: 0.572 is five words. "About 1:10." at the start of a quote and "(15 s)" inside one are timing cues, not spoken. Each heading gives the slide's budget and the time its text takes now, hand-off included.
+- **Draft** marks text someone else wrote from your slide and the repo; right now that's every spoken line except Ryan's, which he rewrote himself. Change anything you'd say differently; you know your part best.
+- **Plain English.** The spoken lines are short sentences for a room that hears them once. The details stay on the slides (each On screen line says what's there) and in the backup answers. The longer first version is in this PR's earlier commits; XiLin's and Ryan's deck notes still have it until we paste in the final lines.
+- **Hand-off** is the last line of a block, said by the speaker who is finishing, and it counts in their time. It tells the room who speaks next and about what. The next speaker starts straight away.
+- **Times** assume about 130 words a minute and count numbers, hyphenated words and names like column_swap as they are said: 0.572 is five words, 19-year-old three, and column_swap two. Each block and each slide gives its budget and the time its text takes now, hand-off included.
+
+## The story
+
+**In one line:** a pricing model is only useful if it keeps working after it goes live, so we built the whole loop: data, model, platform, and a monitor that notices when the world changes.
+
+Each block answers one question, and its hand-off asks the next one:
+
+1. XiLin: what are we predicting, and what is in the data?
+2. Mark: how do we know a model is good, and which one won?
+3. Ryan: what runs it all, and how does a new model go live safely?
+4. Yingqi: once it's live, how do we know it still works?
+
+**One example runs through it:** a 19-year-old in Paris asking for a quote. XiLin shows why that driver is risky, Mark checks that the model ranks them above safe drivers, Ryan shows how their quote request reaches the model, and Yingqi shows what the monitor does when many more drivers like them show up.
+
+**One number too:** 100 claims. Mark's well-calibrated model predicts 100 and sees 100; XiLin's concept_drift makes drivers claim 50% more; Yingqi's monitor then sees 150 for 100 predicted.
 
 ## Running order
 
 | # | Slide | Speaker | Budget | Ends at |
 |---|---|---|---|---|
 | 1 | Title | XiLin | in a | |
-| 2 | a. Problem statement and EDA | XiLin | 1:00 | 1:00 |
-| 3 | b. Evaluation metric | Mark | 0:45 | 1:45 |
-| 4 | c. System architecture | Ryan | 1:10 | 2:55 |
-| 5 | d. Experiment tracking | Mark | 1:15 | 4:10 |
+| 2 | a. Problem statement and EDA | XiLin | 0:58 | |
+| 3 | a2. Drift scenarios (new) | XiLin | 0:52 with the challenge | 1:50 |
+| 4 | b. Evaluation metric | Mark | 0:48 | |
+| 5 | d. Experiment tracking | Mark | 1:22 with the challenge | 4:00 |
 | 6 | d backup (hidden) | Ryan | questions only | |
-| 7 | e1. Deployment | Ryan | 0:30 | 4:40 |
-| 8 | e2. Monitoring baseline | Yingqi | 1:00 | 5:40 |
-| 9 | f. Drift analysis | XiLin, then Yingqi | 0:40 + 0:50 | 7:10 |
-| 10 | f demo video (hidden) | Yingqi | open question 1 | |
-| 11 | Challenges and future work | XiLin, Mark, Ryan, Yingqi | 4 × 0:10 | 7:50 |
-| 12 | g. Repository | Ryan | 0:10 | 8:00 |
+| 7 | c. System architecture | Ryan | 1:05 | |
+| 8 | e1. Deployment | Ryan | 0:45 with the challenge | 5:50 |
+| 9 | e2. Monitoring baseline | Yingqi | 0:46 | |
+| 10 | f. Drift analysis | Yingqi | 1:00 with the challenge | |
+| 11 | f demo video (hidden) | Yingqi | open question 1 | |
+| 12 | Challenges and future work | Yingqi | 0:09 | |
+| 13 | g. Repository | Yingqi | 0:15 | 8:00 |
 | | Questions | all | 2:00 | 10:00 |
 
 ## Open questions for the rehearsal
 
-1. **The demo video.** Do we play part of it during f (Yingqi suggested the Airflow and Discord parts, about 0:30), or keep it only in the submitted deck? Yingqi asked Mark on #36. The times below leave the video out; if we play it, her half of f has to shrink to fit 0:50 with the video.
-2. **Who clicks.** One person runs the slides for everyone, or each speaker takes the clicker. The speaker changes 12 times, 8 of them with a new slide, so a shared clicker saves the most time.
-3. **Time.** The text below takes about 8:15 for an 8:00 budget. Headings flag every section over its budget.
+1. **The demo video.** Do we play part of it during f (Yingqi suggested the Airflow and Discord parts, about 0:30), or keep it only in the submitted deck? Yingqi asked Mark on #36. The times below leave the video out; if we play it, Yingqi's block has to shrink to fit it.
+2. **Slide a2.** XiLin's drift scenarios move from f to a new slide a2, so she presents them in her own block. If XiLin and Yingqi would rather keep them only on f, Yingqi presents them there instead, and XiLin's block is the title, a, and her challenge. Without a2, d backup becomes slide 5, so its notes would say "type 5".
+3. **Who clicks.** The speaker changes three times, so each of us can take the clicker for our own block.
+4. **Time.** The text below takes about 8:33 at 130 words a minute for an 8:00 budget. Ryan's block is longer on paper because he speaks faster than that: at his measured pace it takes about 1:51 of its 1:50. Headings flag every block and slide over its budget at 130 words a minute.
 
 ---
 
-## 1–2. Title, then a · Problem statement and EDA
+## 1. XiLin · title, a, a2 · 0:00–1:50
 
-**XiLin · 1:00** · now about 1:12 (0:12 over)
+**Budget 1:50** · now about 1:50
+
+### Title, then a · Problem statement and EDA
+
+**Budget 0:58** · Draft · now about 0:58
 
 On screen: claims per policy-year by bonus-malus level; 678,013 policies; young drivers 2.5×, cities 1.7×, new cars 3.1× (a data artefact).
 
@@ -45,31 +69,73 @@ On screen: claims per policy-year by bonus-malus level; 678,013 policies; young 
 
 > We're Group 2. I'm XiLin, and I built our data pipeline.
 
-**Slide a (XiLin's speaker notes in the deck):**
+**Slide a (draft):**
 
-> About 1:00. (15 s) Our system predicts how often each motor policy will claim: the expected claims per policy-year. That number is the core of a fair price, and the number to watch when the portfolio shifts. We use 678,013 French motor policies; most never claim, which Mark comes back to on the next slide. (20 s) The strongest signal is bonus-malus, France's no-claims score: flat in the bonus range, then a step at 100, where a new driver starts, up to 0.48 claims per year at the top. (10 s) Drivers aged 18 to 20 claim 2.5 times the average, and city drivers 1.7 times rural ones. (15 s) One caution from our datasheet: new cars look three times riskier, but that spike disappears in the corrected 2022 data, so it's an artefact, not a risk factor.
+> Imagine a 19-year-old in Paris asking a car insurer for a quote. To price it, the insurer needs to know how many claims that driver makes a year. That's what we predict. My pipeline downloads, cleans, and splits 678,013 French car policies.
 
-**Hand-off to Mark (draft):** "Over to Mark." Her notes already tell the room that Mark picks up the zero claims.
+> Three things stand out. First, bonus-malus, France's no-claims score: claims jump at 100, where new drivers start. Second, drivers aged 18 to 20 claim 2.5 times the average, and city drivers 1.7 times as often as rural ones. So our 19-year-old in Paris is risky. Third, new cars look three times riskier, but that's a data artefact.
 
-## 3. b · Evaluation metric
+### a2 · Drift scenarios (new slide), then XiLin's challenge
 
-**Mark · 0:45** · Draft · now about 0:45
+**Budget 0:52** · Draft · now about 0:52
+
+On screen (proposed): the five drift scenarios and how each one changes the test split, from the "How the data changes" column that XiLin wrote on slide f.
+
+> I also built send-traffic, which acts like customers asking for quotes, and make-drift, which changes our test data in five ways. Three look normal: column_swap swaps car age and engine power, portfolio_shift is like suddenly selling to many more young city drivers, and concept_drift makes the same drivers claim 50% more, say after an icy winter. Two are broken: a renamed column, and impossible values, like a 250-year-old driver.
+
+**XiLin's challenge (draft):**
+
+> One challenge: we trained on older data, and the 2022 fix removes about a quarter of its claims, so we'll adopt it next.
+
+**Hand-off to Mark (draft):** "So which model should price that 19-year-old? Mark."
+
+## 2. Mark · b, d · 1:50–4:00
+
+**Budget 2:10** · now about 2:10
+
+### b · Evaluation metric
+
+**Budget 0:48** · Draft · now about 0:48
 
 On screen: about 95% of policies have zero claims; three metrics: Poisson deviance (selects the model), Gini (ranking power), calibration ratio (price level).
 
-> I'm Mark, and I built model training and selection. About 95% of policies have no claim, so accuracy rewards predicting "no claim" for everyone, and RMSE says little. We model claims per policy-year, weighting each policy by how long it was insured, and pick the model by Poisson deviance alone: the proper scoring rule for counts. Gini checks the ranking, because weak ranking lets competitors take the good drivers. The calibration ratio, predicted over actual claims, checks the price level; in production it's our concept-drift signal.
+> I'm Mark, and I built model training and selection. About 95% of policies have no claim, so a model that says "nobody ever claims" is 95% accurate, and useless for pricing.
 
-**Hand-off to Ryan (draft):** "Ryan now shows the system these metrics run in."
+> So we predict claims per year insured, where a six-month policy counts half, and pick the model by Poisson deviance, the standard score for counts. Lower is better. We also watch Gini: do we rank risky drivers, like our 19-year-old, above safe ones? If not, competitors win the safe ones. And calibration, predicted over actual claims: predict 100, see 100, and it's 1.0.
 
-## 4. c · System architecture
+### d · Experiment tracking, then Mark's challenge
 
-**Ryan · 1:10** · Ryan's speaker notes in the deck · now about 1:09
+**Budget 1:22** · Draft · now about 1:22
+
+On screen: validation Poisson deviance of the four candidates (constant 0.6225, GLM 0.5922, LightGBM 0.5739, FLAML 0.5701); the champion v1.0.0 (flaml:lgbm) on test: deviance 0.572, Gini 0.335, calibration 1.001; one train run = one MLflow parent run; lineage; semver.
+
+> Each training run races four candidates in MLflow: a baseline that predicts the average for everyone, a Poisson GLM, LightGBM, and FLAML, an AutoML tool that searches for the best tree model. All three beat the baseline, and FLAML won, at 0.570.
+
+> It became the challenger; a person promoted it to champion: version 1.0.0, a LightGBM that FLAML tuned better than ours. Versions follow semver: changed input columns make it 2.0. On the test set, scored just once, its deviance is 0.572, close to validation, so we didn't fool ourselves. Its Gini is 0.335, and calibration 1.001. Like a lab notebook, every candidate records its git commit, data hash, and schema hash, so we can trace any model back.
+
+**Mark's challenge (draft):**
+
+> One challenge: FLAML's search has a time limit, so a rerun can pick a different model. So the registry, not a rerun, decides what we serve.
+
+**Hand-off to Ryan (draft):** "So what runs all this, and serves that champion? Ryan."
+
+## 3. Ryan · c, e1 · 4:00–5:50
+
+**Budget 1:50** · now about 2:23 at 130 words a minute; about 1:51 at Ryan's own pace (he read the previous version, timed here at 1:49, in 1:25)
+
+### c · System architecture
+
+**Budget 1:05** · Ryan · now about 1:26 (about 1:07 at Ryan's pace)
 
 On screen: the training pipeline on top (DVC, train, register in the Airflow training DAG, MLflow, a person promotes the champion); serving and monitoring below (traffic replay, the API, Postgres, the monitor DAG, Evidently, Discord). Letters show who built each part.
 
-> About 1:10. I'm Ryan, and I built the shared platform: the contracts between our four parts, the compose stack, both Airflow DAGs, and CI. The letters show who built each box. Top row: the training DAG runs XiLin's DVC stages, which re-run only what changed, then Mark's train and register, all in one trainer image. Register only proposes a challenger; a person promotes it, because this model sets premiums. Bottom row, from the right: XiLin's traffic replay sends policies to Yingqi's API, which serves the champion and logs every prediction and every rejection to Postgres; the true claims follow. Every hour, the monitor DAG runs Yingqi's five checks against the champion's reference data, updates Evidently, and alerts Discord when one fails. A failed check also starts a retrain, on the same data for now, and that again stops at a challenger, never straight to production.
+> I'm Ryan, and I built the platform that runs everyone's work: the Docker setup, our two Airflow pipelines, the CI checks, and the contracts between our parts. The letters show who built each box.
 
-**Hand-off to Mark (draft):** "Mark shows what one training run produces."
+> Each row is one Airflow pipeline. Airflow is a scheduler: it runs a list of steps in order, on a schedule.
+
+> The top row makes the model. DVC gets the data ready, and skips that step if nothing changed. Then we train four candidates, and the best one is saved in MLflow as the challenger. It doesn't go live by itself. A person has to approve it before it becomes champion, because it sets real prices.
+
+> The bottom row is the live side. Traffic replay plays our customers, like that 19-year-old asking for a quote. The API answers with the champion, and saves every prediction in Postgres. The real claims get saved there too. Every hour, the monitor checks the last hour. If a check fails, we get a Discord alert, and it retrains. That gives us a new challenger, and again, it waits for a person to approve it.
 
 <details>
 <summary>Ryan's backup answers for questions</summary>
@@ -80,42 +146,19 @@ If asked about delayed claims: in the replay, the claims are written seconds aft
 
 </details>
 
-## 5. d · Experiment tracking
+### e1 · Deployment, then Ryan's challenge
 
-**Mark · 1:15** · Draft · now about 1:12
+**Budget 0:45** · Ryan · now about 0:57 (about 0:44 at Ryan's pace)
 
-On screen: validation Poisson deviance of the four candidates (constant 0.6225, GLM 0.5922, LightGBM 0.5739, FLAML 0.5701); the champion v1.0.0 (flaml:lgbm) on test: deviance 0.572, Gini 0.335, calibration 1.001; one train run = one MLflow parent run; lineage; semver.
+On screen, after Ryan's edit: the title "Everything runs in containers, including the API"; `docker compose ps` with the seven long-running services, the api row highlighted; the full test run: 135,603 clean test policies in 1,357 requests, all answered; how a model goes live, with a sample prediction of 0.321 claims a year; a small box with Ryan's challenge.
 
-> Every train run is one MLflow parent run with four candidate child runs: a constant baseline, a Poisson GLM, LightGBM, and a FLAML AutoML search over Poisson tree learners, with every FLAML trial nested under the FLAML child run. All three models beat the constant baseline on validation deviance, and FLAML wins at 0.570. It became the challenger and, once promoted, the champion: version 1.0.0, a LightGBM model that FLAML found. On the test split, scored once, it gets deviance 0.572, Gini 0.335, and calibration 1.001. Test is close to validation, so we didn't overfit to model selection. Every candidate run records its lineage: git commit, data hash, and schema hash. Versions follow semver: a schema change bumps the major version, new data or a new algorithm the minor.
+> Here, everything runs in containers, including the API, in the highlighted row. Yingqi built the API; I added it to the stack. To put a new model live, a person approves it, and we restart the API. In our full test run, all 135,603 test policies got an answer.
 
-**Hand-off to Ryan (draft):** "Ryan shows how the champion is served."
+**Ryan's challenge:**
 
-## 6. d backup (hidden)
+> My biggest challenge was the monitor. Each hourly run should check the past hour. But in Airflow 3, each run checked zero minutes, like 1:00 to 1:00. So it never saw any data, and it always passed, even if the model was broken. We fixed it to check the full hour, and added a CI test.
 
-**Ryan · questions only** · Ryan's speaker notes in the deck
-
-On screen: MLflow's comparison of the champion's four child runs on the demo machine.
-
-<details>
-<summary>Ryan's notes for this slide</summary>
-
-Backup, hidden: show it only if the live MLflow UI is down (in the slide show, type 6 and press Enter). This is MLflow's comparison of the champion's train run on the demo machine: one column per candidate, and the same validation metrics for each. FLAML has the lowest validation deviance, 0.570, so register made it version 1, the challenger, and a person promoted it to champion.
-
-Live: before the talk, open MLflow's compare page for the champion's four child runs (the 11-28 train run, the older of the two) and bookmark it; in Q&A, click the bookmark. If the children don't show under the expanded parent, click Load more.
-
-For Q&A: version 2, from the step 9 drift retrain, beats it by 0.0004 on the same data. On the same data_hash that margin is search noise, and promotion is a person's call (ADR-0007), so nobody promoted it.
-
-</details>
-
-## 7. e1 · Deployment
-
-**Ryan · 0:30** · Ryan's speaker notes in the deck · now about 0:36 (0:06 over)
-
-On screen: `docker compose ps` with the seven long-running services, the API in orange; the end-to-end run: 135,603 clean test policies in 1,357 requests, all HTTP 200; how a model goes live.
-
-> About 0:30. Yingqi built the API and its image; I added it to the compose stack as one more container. At startup it loads whichever model the registry marks as champion, so putting a new model live is a person's promote plus an API restart. In my end-to-end run, all 135,603 clean test policies went through the API, and every request returned HTTP 200.
-
-**Hand-off to Yingqi (draft):** "Yingqi shows how we know it keeps working."
+**Hand-off to Yingqi:** "So it's live. How do we know it still works? Yingqi."
 
 <details>
 <summary>Ryan's backup answers for questions</summary>
@@ -126,75 +169,74 @@ If asked about the next slide: both rebuilds named their clean batch clean-1. E2
 
 </details>
 
-## 8. e2 · Monitoring baseline
+### d backup (hidden, after d)
 
-**Yingqi · 1:00** · Draft · now about 0:48
+**Ryan · questions only** · Ryan's speaker notes in the deck, plus one sentence on version 2
+
+On screen: MLflow's comparison of the champion's four child runs on the demo machine.
+
+<details>
+<summary>Ryan's notes for this slide</summary>
+
+Backup, hidden: show it only if the live MLflow UI is down (in the slide show, type 6 and press Enter). This is MLflow's comparison of the champion's train run on the demo machine: one column per candidate, and the same validation metrics for each. FLAML has the lowest validation deviance, 0.570, so register made it version 1, the challenger, and a person promoted it to champion.
+
+Live: before the talk, open MLflow's compare page for the champion's four child runs (the 11-28 train run, the older of the two) and bookmark it; in Q&A, click the bookmark. If the children don't show under the expanded parent, click Load more.
+
+For Q&A: version 2, from the step 9 drift retrain, beats it by 0.0004 on the same data. That's the registry's version number, not semver 2.0: its input columns didn't change. On the same data_hash that margin is search noise, and promotion is a person's call (ADR-0007), so nobody promoted it.
+
+</details>
+
+## 4. Yingqi · e2, f, Challenges, g · 5:50–8:00
+
+**Budget 2:10** · now about 2:09
+
+### e2 · Monitoring baseline
+
+**Budget 0:46** · Draft · now about 0:45
 
 On screen: the five checks with their thresholds, all passing on clean-1 (135,603 test policies, a fresh rebuild on a second machine, #79): 0 rejected, 0 of 9 factors drifted, no prediction drift, calibration 1.001, live deviance 1.005; how the monitor works.
 
-> I'm Yingqi. Besides the API, I built the monitor: its five checks, the Evidently dashboard, and the Discord alerts. The checks read the last hour of traffic and its true claims, and each one fails at the threshold in the table: for example, calibration outside 0.9 to 1.1, or live deviance over 1.2 times the reference. I sent 135,603 clean test policies to a fresh rebuild on my machine, and all five passed: nothing rejected, no factor drifted, and calibration 1.001.
+> I'm Yingqi. Besides the API, which turns away bad requests, I built the monitor: five checks, the Evidently dashboard, and the Discord alerts. It compares each hour with a baseline, the champion's validation data, and asks five questions. Are we rejecting too many requests? Have the policies changed? Have our predictions changed? Are we predicting the right number of claims? Is the model's error growing? For example, calibration must stay between 0.9 and 1.1.
 
-**Hand-off to XiLin (draft):** "Next, XiLin breaks the data on purpose."
+> I rebuilt the stack from scratch on my machine, sent the same clean policies, and all five checks passed.
 
-## 9. f · Drift analysis
+### f · Drift analysis, then Yingqi's challenge
 
-**XiLin 0:40, then Yingqi 0:50** · Drafts · now about 0:39 + 0:48
+**Budget 1:00** · Draft · now about 1:00
 
 On screen: the five drift scenarios, how each changes the data, and what the monitor caught; the Evidently drift-share chart; 5 Discord alerts, 5 of 5 scenarios caught, 0 alerts on clean traffic.
 
-**XiLin (draft):**
+> Then I replayed XiLin's five files, and each one set off exactly the checks we expected. In column_swap, 2 of our 9 factors drifted. In portfolio_shift, with many more drivers like our 19-year-old, 4 drifted, and so did our predictions.
 
-> I also built make-drift and send-traffic, which replays a file through the API. make-drift writes five scenarios from the test split. column_swap swaps vehicle age and power on about half the rows, where the values stay valid. portfolio_shift keeps 40% of the policies, weighted toward young drivers in dense areas, and concept_drift keeps the inputs but raises the claims by half; make-drift checks that both reach a minimum effect. schema_break renames a column, and out_of_bounds sends impossible values.
+> concept_drift is the hard one. The drivers look the same, so the drift chart shows nothing. But calibration fell to 0.667: we predicted 100 claims and saw 150, and the model's error grew by more than a third. The two broken files never got in: the API rejected every request. Five scenarios, five Discord alerts, and none on clean traffic.
 
-**Hand-off to Yingqi (draft):** "Yingqi, what did the monitor catch?"
+**Yingqi's challenge (draft):**
 
-**Yingqi (draft):**
+> One challenge: catching concept drift needs the real claims, and in insurance those can take months to arrive.
 
-> Each scenario fails exactly the checks we expected, and no others. column_swap fails data drift on 2 of 9 factors, and portfolio_shift on 4, plus prediction drift. concept_drift is the hard one: the inputs don't change, so the drift chart shows nothing, but calibration drops to 0.667 and live deviance rises to 1.356. schema_break and out_of_bounds are rejected outright, 100% with HTTP 422, so the rejection rate fails. That's five Discord alerts for five scenarios, and none on clean traffic.
-
-**Hand-off to the challenges (draft):** "Now one challenge from each of us, starting with XiLin."
-
-## 10. f demo video (hidden)
+### f demo video (hidden)
 
 **Yingqi** · see open question 1
 
 On screen: the 1:24 video (terminal, Airflow, Evidently, Discord). In the slide show, "Watch the demo video" on f jumps here and "Back to slide f" returns. If we leave it out of the talk, it stays in the submitted deck for Canvas items #7 and #9.
 
-## 11. Challenges and future work
+### Challenges and future work
 
-**XiLin, Mark, Ryan, Yingqi · about 0:10 each, 0:40 in all** · now about 0:52 (0:12 over)
+**Budget 0:09** · Draft · now about 0:09
 
-On screen: one challenge per person, and the future work list (cloud deployment, a severity model, canary or shadow deployment, delayed labels). The future work is on the slide for the audience to read; nobody reads it out.
+On screen: one challenge per person, and the future work list (cloud deployment, a severity model, canary or shadow deployment, delayed labels). Yingqi points to it in one line and names the four future work items; the challenges were said in each block.
 
-**XiLin (her speaker notes in the deck, about 0:21):**
+> Here are our challenges, and what's next: the cloud, a claim-size model, safer rollouts, and alerts before claims arrive.
 
-> Lin: Our data is the older version: the 2022 correction removes about a quarter of its claims, including the spike that made new cars look three times riskier. So we document it as a known limitation, and adopting the corrected data is our next step.
+### g · Repository
 
-A 10-second version (draft): "The 2022 correction removes a quarter of our claims and the new-cars spike; we document it and plan to adopt it."
-
-**Mark (draft):**
-
-> FLAML's timed search doesn't always repeat: histgb on one machine, LightGBM on the demo machine. So the registry, not a retrain, pins the model.
-
-**Ryan (draft):**
-
-> Airflow 3's @hourly gave our monitor empty windows: it would have passed silently forever. A data-interval timetable and a CI check fixed it.
-
-**Yingqi (draft):**
-
-> Concept drift only shows in calibration and deviance, and those need the true claims, which in real insurance arrive months later.
-
-**Hand-offs (draft):** none spoken. Each of us says our line as soon as the one before ends, in the order on the slide (XiLin, Mark, Ryan, Yingqi). After Yingqi's line, the slides move to g and Ryan starts.
-
-## 12. g · Repository
-
-**Ryan · 0:10** · Ryan's speaker notes in the deck · now about 0:14 (0:04 over)
+**Budget 0:15** · Draft, said by Yingqi · now about 0:15
 
 On screen: the QR code and the repo URL; what's where in the repo; 35 issues in 5 milestones, 47 merged pull requests, CI must pass before a merge.
 
-> About 0:10. Everything is in our public repo; the link stays up for questions. We worked issue by issue, and main merges only once CI passes.
+> Everything is in our public repo; the QR code stays up. We worked issue by issue, and nothing merges into main until CI passes.
 
-**Closing (draft):** "Thank you; we're happy to take questions."
+**Closing (draft):** "Thank you. We're happy to take your questions."
 
 <details>
 <summary>Ryan's backup answers for questions</summary>
